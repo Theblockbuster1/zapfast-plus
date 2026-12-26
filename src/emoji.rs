@@ -10,6 +10,8 @@
 //!   or offline (on macOS, `Apple` uses the native Apple Color Emoji font directly).
 //! - [`EmojiStyle::CustomDir`]: loads `{hex}.png` or `{hex}.svg` from a user directory
 //!   with bundled Noto fallback.
+//! - [`EmojiStyle::CustomFont`]: draws from a user-supplied colour bitmap TTF
+//!   (CBDT or sbix) with bundled Noto fallback.
 //!
 //! Layout replaces each emoji sequence with a transparent placeholder, and its
 //! picture is painted over it. Switching styles bumps `STYLE_GEN` so both
@@ -53,6 +55,13 @@ const EMOJI_SIDE: f32 = 1.08;
 /// Maximum PNG/SVG asset size accepted for a single emoji (512 KiB).
 const MAX_EMOJI_ASSET_BYTES: usize = 512 * 1024;
 
+/// Maximum TTF size accepted for a custom emoji font (256 MiB). Apple Color
+/// Emoji is around 190 MiB; Noto Color Emoji is about 10 MiB.
+const MAX_EMOJI_FONT_BYTES: usize = 256 * 1024 * 1024;
+
+/// File name of the copied custom emoji font under `<state>/emoji-fonts/`.
+const CUSTOM_FONT_FILE: &str = "custom.ttf";
+
 /// Timeout for background CDN emoji downloads.
 const CDN_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -77,10 +86,12 @@ pub enum EmojiStyle {
     Facebook,
     /// User-supplied directory containing `{hex}.png` or `{hex}.svg` files (Noto fallback).
     CustomDir,
+    /// User-supplied colour bitmap TTF (CBDT or sbix, Noto fallback).
+    CustomFont,
 }
 
 impl EmojiStyle {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::System,
         Self::Noto,
         Self::Monochrome,
@@ -89,6 +100,7 @@ impl EmojiStyle {
         Self::Apple,
         Self::Facebook,
         Self::CustomDir,
+        Self::CustomFont,
     ];
 
     /// All supported emoji styles in display order.
@@ -107,6 +119,7 @@ impl EmojiStyle {
             Self::Apple => "Apple",
             Self::Facebook => "Facebook",
             Self::CustomDir => "Custom folder",
+            Self::CustomFont => "Custom font",
         }
     }
 
@@ -117,7 +130,9 @@ impl EmojiStyle {
             Self::OpenMoji => Some("openmoji"),
             Self::Apple => Some("apple"),
             Self::Facebook => Some("facebook"),
-            Self::System | Self::Noto | Self::Monochrome | Self::CustomDir => None,
+            Self::System | Self::Noto | Self::Monochrome | Self::CustomDir | Self::CustomFont => {
+                None
+            }
         }
     }
 
@@ -125,7 +140,9 @@ impl EmojiStyle {
         match self {
             Self::Twemoji | Self::OpenMoji | Self::Facebook => true,
             Self::Apple => !cfg!(target_os = "macos"),
-            Self::System | Self::Noto | Self::Monochrome | Self::CustomDir => false,
+            Self::System | Self::Noto | Self::Monochrome | Self::CustomDir | Self::CustomFont => {
+                false
+            }
         }
     }
 }
@@ -134,6 +151,7 @@ impl EmojiStyle {
 struct StyleConfig {
     style: EmojiStyle,
     custom_dir: Option<PathBuf>,
+    custom_font: Option<PathBuf>,
     cache_root: Option<PathBuf>,
 }
 
@@ -153,10 +171,16 @@ fn current_config() -> StyleConfig {
 
 /// Switches the active emoji style at runtime and invalidates cached GPU textures
 /// on the next frame when the configuration changes.
-pub fn set_style(style: EmojiStyle, custom_dir: Option<PathBuf>, cache_root: Option<PathBuf>) {
+pub fn set_style(
+    style: EmojiStyle,
+    custom_dir: Option<PathBuf>,
+    custom_font: Option<PathBuf>,
+    cache_root: Option<PathBuf>,
+) {
     let next = StyleConfig {
         style,
         custom_dir,
+        custom_font,
         cache_root,
     };
     let mut guard = style_config().write().unwrap_or_else(|e| e.into_inner());
@@ -262,6 +286,7 @@ fn current_aspect() -> f32 {
         EmojiStyle::System => system_emoji().aspect(),
         EmojiStyle::Apple if cfg!(target_os = "macos") => system_emoji().aspect(),
         EmojiStyle::Noto | EmojiStyle::Monochrome => noto_emoji().aspect(),
+        EmojiStyle::CustomFont => custom_font_aspect(current_config().custom_font.as_deref()),
         EmojiStyle::Twemoji
         | EmojiStyle::OpenMoji
         | EmojiStyle::Apple
@@ -282,6 +307,12 @@ pub fn available() -> bool {
 pub fn warm_up() {
     let _ = noto_emoji();
     let _ = system_emoji();
+    let config = current_config();
+    if config.style == EmojiStyle::CustomFont
+        && let Some(path) = config.custom_font.as_deref()
+    {
+        let _ = ensure_custom_font(path);
+    }
 }
 
 /// The egui plugin that colours the emoji in every other text: labels,
@@ -401,9 +432,11 @@ fn cdn_urls_for(style: EmojiStyle, cluster: &str) -> Vec<String> {
                 })
                 .collect()
         }
-        EmojiStyle::System | EmojiStyle::Noto | EmojiStyle::Monochrome | EmojiStyle::CustomDir => {
-            Vec::new()
-        }
+        EmojiStyle::System
+        | EmojiStyle::Noto
+        | EmojiStyle::Monochrome
+        | EmojiStyle::CustomDir
+        | EmojiStyle::CustomFont => Vec::new(),
     }
 }
 
@@ -536,6 +569,165 @@ fn load_custom_dir_picture(dir: &Path, cluster: &str, height: u32) -> Option<Pic
     None
 }
 
+/// A loaded custom TTF, kept so the font is parsed once per file identity.
+struct LoadedCustomFont {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    emoji: Emoji,
+}
+
+fn custom_font_slot() -> &'static Mutex<Option<LoadedCustomFont>> {
+    static SLOT: OnceLock<Mutex<Option<LoadedCustomFont>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn ttf_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ttf"))
+}
+
+fn looks_like_ttf(bytes: &[u8]) -> bool {
+    bytes.len() >= 4
+        && (bytes.starts_with(&[0x00, 0x01, 0x00, 0x00])
+            || bytes.starts_with(b"true")
+            || bytes.starts_with(b"typ1"))
+}
+
+fn leak_font_bytes(bytes: Vec<u8>) -> &'static [u8] {
+    Box::leak(bytes.into_boxed_slice())
+}
+
+fn load_emoji_from_font_bytes(bytes: &'static [u8]) -> Result<Emoji, String> {
+    let emoji = EmojiSetup::default()
+        .system(false)
+        .bundled(bytes)
+        .synchronous(synchronous())
+        .load();
+    if emoji.is_empty() || emoji.render("\u{1F600}", 72).is_none() {
+        return Err(
+            "That font has no colour emoji bitmaps. Use a CBDT or sbix TTF such as Noto Color Emoji."
+                .into(),
+        );
+    }
+    Ok(emoji)
+}
+
+fn read_custom_font_file(path: &Path) -> Result<Vec<u8>, String> {
+    if !ttf_extension(path) {
+        return Err("Choose a .ttf emoji font.".into());
+    }
+    let meta = std::fs::metadata(path)
+        .map_err(|error| format!("Could not read the emoji font: {error}"))?;
+    if !meta.is_file() {
+        return Err("Choose a .ttf emoji font.".into());
+    }
+    if meta.len() as usize > MAX_EMOJI_FONT_BYTES {
+        return Err("That font file is too large to use as an emoji skin.".into());
+    }
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("Could not read the emoji font: {error}"))?;
+    if bytes.len() > MAX_EMOJI_FONT_BYTES {
+        return Err("That font file is too large to use as an emoji skin.".into());
+    }
+    if !looks_like_ttf(&bytes) {
+        return Err("That file is not a TrueType font.".into());
+    }
+    Ok(bytes)
+}
+
+fn store_loaded_custom_font(path: PathBuf, bytes_len: u64, emoji: Emoji) {
+    let meta = std::fs::metadata(&path).ok();
+    *custom_font_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(LoadedCustomFont {
+        path,
+        len: meta.as_ref().map(|meta| meta.len()).unwrap_or(bytes_len),
+        modified: meta.and_then(|meta| meta.modified().ok()),
+        emoji,
+    });
+}
+
+/// Copies a user TTF into `<state>/emoji-fonts/custom.ttf` after checking that
+/// it draws colour emoji. Returns the stored path.
+pub fn import_custom_font(source: &Path, state: &Path) -> Result<PathBuf, String> {
+    let bytes = read_custom_font_file(source)?;
+    let leaked = leak_font_bytes(bytes.clone());
+    let emoji = load_emoji_from_font_bytes(leaked)?;
+    let dir = state.join("emoji-fonts");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("Could not store the emoji font: {error}"))?;
+    let target = dir.join(CUSTOM_FONT_FILE);
+    fastframe_file::write(&target, &bytes)
+        .map_err(|error| format!("Could not store the emoji font: {error}"))?;
+    store_loaded_custom_font(target.clone(), bytes.len() as u64, emoji);
+    STYLE_GEN.fetch_add(1, Ordering::AcqRel);
+    Ok(target)
+}
+
+fn ensure_custom_font(path: &Path) -> bool {
+    let mut guard = custom_font_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let meta = std::fs::metadata(path).ok();
+    let len = meta.as_ref().map(|meta| meta.len()).unwrap_or(0);
+    let modified = meta.as_ref().and_then(|meta| meta.modified().ok());
+    if let Some(loaded) = guard.as_ref()
+        && loaded.path == path
+        && loaded.len == len
+        && loaded.modified == modified
+    {
+        return true;
+    }
+    let Ok(bytes) = read_custom_font_file(path) else {
+        *guard = None;
+        return false;
+    };
+    let leaked = leak_font_bytes(bytes);
+    match load_emoji_from_font_bytes(leaked) {
+        Ok(emoji) => {
+            *guard = Some(LoadedCustomFont {
+                path: path.to_path_buf(),
+                len,
+                modified,
+                emoji,
+            });
+            true
+        }
+        Err(_) => {
+            *guard = None;
+            false
+        }
+    }
+}
+
+fn render_custom_font(path: &Path, cluster: &str, height: u32) -> Option<Picture> {
+    if !ensure_custom_font(path) {
+        return None;
+    }
+    custom_font_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .and_then(|loaded| loaded.emoji.render(cluster, height))
+}
+
+fn custom_font_aspect(path: Option<&Path>) -> f32 {
+    let Some(path) = path else {
+        return noto_emoji().aspect();
+    };
+    if !ensure_custom_font(path) {
+        return noto_emoji().aspect();
+    }
+    custom_font_slot()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .as_ref()
+        .map(|loaded| loaded.emoji.aspect())
+        .unwrap_or_else(|| noto_emoji().aspect())
+}
+
 fn read_file_bounded(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let mut buf = Vec::new();
@@ -578,6 +770,14 @@ fn render_local(config: &StyleConfig, cluster: &str, height: u32) -> (Option<Pic
         EmojiStyle::CustomDir => {
             if let Some(dir) = config.custom_dir.as_deref()
                 && let Some(pic) = load_custom_dir_picture(dir, cluster, height)
+            {
+                return (Some(pic), false);
+            }
+            (noto_emoji().render(cluster, height), false)
+        }
+        EmojiStyle::CustomFont => {
+            if let Some(path) = config.custom_font.as_deref()
+                && let Some(pic) = render_custom_font(path, cluster, height)
             {
                 return (Some(pic), false);
             }
@@ -1408,7 +1608,7 @@ mod tests {
 
     impl Drop for StyleGuard {
         fn drop(&mut self) {
-            set_style(EmojiStyle::System, None, None);
+            set_style(EmojiStyle::System, None, None, None);
         }
     }
 
@@ -1513,7 +1713,7 @@ mod tests {
     #[test]
     fn emoji_style_metadata_and_serde_roundtrip() {
         assert_eq!(EmojiStyle::default(), EmojiStyle::System);
-        assert_eq!(EmojiStyle::all().len(), 8);
+        assert_eq!(EmojiStyle::all().len(), 9);
         for &style in EmojiStyle::all() {
             assert!(!style.label().is_empty());
             let json = serde_json::to_string(&style).expect("serialize");
@@ -1524,6 +1724,7 @@ mod tests {
         assert_eq!(EmojiStyle::Noto.cache_subdir(), None);
         assert_eq!(EmojiStyle::Monochrome.cache_subdir(), None);
         assert_eq!(EmojiStyle::CustomDir.cache_subdir(), None);
+        assert_eq!(EmojiStyle::CustomFont.cache_subdir(), None);
         assert_eq!(EmojiStyle::Twemoji.cache_subdir(), Some("twemoji"));
         assert_eq!(EmojiStyle::OpenMoji.cache_subdir(), Some("openmoji"));
         assert_eq!(EmojiStyle::Apple.cache_subdir(), Some("apple"));
@@ -1588,6 +1789,7 @@ mod tests {
         let cfg = StyleConfig {
             style: EmojiStyle::CustomDir,
             custom_dir: Some(dir.path().to_path_buf()),
+            custom_font: None,
             cache_root: None,
         };
 
@@ -1623,7 +1825,12 @@ mod tests {
         ctx.add_plugin(plugin());
 
         let gen1 = style_generation();
-        set_style(EmojiStyle::Noto, None, Some(cache.path().to_path_buf()));
+        set_style(
+            EmojiStyle::Noto,
+            None,
+            None,
+            Some(cache.path().to_path_buf()),
+        );
         assert_eq!(current_style(), EmojiStyle::Noto);
         assert!(style_generation() > gen1);
 
@@ -1637,6 +1844,7 @@ mod tests {
         let gen2 = style_generation();
         set_style(
             EmojiStyle::Monochrome,
+            None,
             None,
             Some(cache.path().to_path_buf()),
         );
@@ -1663,6 +1871,7 @@ mod tests {
         let twemoji_cfg = StyleConfig {
             style: EmojiStyle::Twemoji,
             custom_dir: None,
+            custom_font: None,
             cache_root: Some(cache.path().to_path_buf()),
         };
         let (cached_pic, want_cdn) = render_local(&twemoji_cfg, "😀", 72);
@@ -1677,5 +1886,63 @@ mod tests {
         // After clearing cache, Twemoji falls back cleanly to bundled Noto.
         let (after_clear, _) = render_local(&twemoji_cfg, "😀", 72);
         assert_eq!(after_clear, noto_emoji().render("😀", 72));
+    }
+
+    #[test]
+    fn custom_font_loads_a_ttf_and_falls_back_to_noto() {
+        let _guard = StyleGuard::acquire();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let font_path = dir.path().join("NotoColorEmoji.ttf");
+        std::fs::write(&font_path, BUNDLED).expect("write bundled ttf");
+
+        let cfg = StyleConfig {
+            style: EmojiStyle::CustomFont,
+            custom_dir: None,
+            custom_font: Some(font_path),
+            cache_root: None,
+        };
+        let (picture, needs_cdn) = render_local(&cfg, "😀", 72);
+        assert!(!needs_cdn);
+        assert_eq!(picture, noto_emoji().render("😀", 72));
+
+        let missing = StyleConfig {
+            style: EmojiStyle::CustomFont,
+            custom_dir: None,
+            custom_font: Some(dir.path().join("missing.ttf")),
+            cache_root: None,
+        };
+        let (fallback, _) = render_local(&missing, "🚀", 72);
+        assert_eq!(fallback, noto_emoji().render("🚀", 72));
+    }
+
+    #[test]
+    fn import_custom_font_copies_a_ttf_and_rejects_other_files() {
+        let _guard = StyleGuard::acquire();
+        let source_dir = tempfile::tempdir().expect("source");
+        let state = tempfile::tempdir().expect("state");
+        let source = source_dir.path().join("skin.ttf");
+        std::fs::write(&source, BUNDLED).expect("write bundled ttf");
+
+        let stored = import_custom_font(&source, state.path()).expect("import ttf");
+        assert_eq!(stored, state.path().join("emoji-fonts").join("custom.ttf"));
+        assert!(stored.is_file());
+        assert_eq!(std::fs::read(&stored).expect("read stored"), BUNDLED);
+
+        let cfg = StyleConfig {
+            style: EmojiStyle::CustomFont,
+            custom_dir: None,
+            custom_font: Some(stored),
+            cache_root: None,
+        };
+        let (picture, _) = render_local(&cfg, "👍🏽", 72);
+        assert_eq!(picture, noto_emoji().render("👍🏽", 72));
+
+        let not_ttf = source_dir.path().join("skin.otf");
+        std::fs::write(&not_ttf, BUNDLED).expect("write otf name");
+        assert!(import_custom_font(&not_ttf, state.path()).is_err());
+
+        let junk = source_dir.path().join("junk.ttf");
+        std::fs::write(&junk, b"not a font").expect("write junk");
+        assert!(import_custom_font(&junk, state.path()).is_err());
     }
 }

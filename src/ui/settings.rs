@@ -851,6 +851,14 @@ fn sections(app: &App) -> Vec<Section> {
         "",
         |settings| &mut settings.send_typing,
     );
+    privacy.toggle(
+        translated(locale, "Close the chat when locked or minimized"),
+        translated(
+            locale,
+            "Leaves no conversation open while ZapFast is locked or the window is minimized, so unlocking or restoring the window does not send a read receipt.",
+        ),
+        |settings| &mut settings.gb.close_chat_when_unattended,
+    );
     app_lock_rows(app, &mut privacy);
     privacy.row(
         translated(locale, "Blocked contacts"),

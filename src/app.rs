@@ -1921,6 +1921,7 @@ impl App {
         crate::emoji::set_style(
             app.settings.gb.emoji_style,
             app.settings.gb.emoji_custom_dir.clone(),
+            app.settings.gb.emoji_custom_font.clone(),
             Some(app.dirs.cache.clone()),
         );
         app.sync_gb_to_workers();
@@ -1929,6 +1930,11 @@ impl App {
         app.settings.voice_speed = app.player.set_speed(app.settings.voice_speed);
         // The chip comes back with its account; a label is the window's.
         app.label_filter = app.remembered_label();
+        // A start that is already locked must not keep a conversation open
+        // for the unlock to mark as read.
+        if app.app_lock.is_locked() {
+            app.close_chats_when_unattended();
+        }
         app
     }
 
@@ -6495,6 +6501,27 @@ impl App {
         self.open_chat = id;
     }
 
+    /// Closes every account's open chat when the setting asks for it and
+    /// nobody is looking: the app is locked, or the window is minimized.
+    /// Coming back then shows the chat list, so a restore or unlock does not
+    /// mark the last conversation as read.
+    fn close_chats_when_unattended(&mut self) {
+        if !self.settings.gb.close_chat_when_unattended {
+            return;
+        }
+        self.image_preview = None;
+        self.sticker_view = None;
+        if self.open_chat.is_some() {
+            self.close_open_chat();
+        }
+        let active = self.active;
+        for (index, account) in self.accounts.iter_mut().enumerate() {
+            if index != active {
+                account.open_chat = None;
+            }
+        }
+    }
+
     /// Closes the currently open conversation, parking any unsent draft and
     /// attachments before clearing transient reply and composer UI state.
     fn close_open_chat(&mut self) {
@@ -8363,6 +8390,11 @@ impl App {
     /// from `eframe::App::logic`, after [`Self::background_frame`].
     pub fn window_logic(&mut self, ctx: &egui::Context) {
         self.sync_window_state(ctx);
+        // A minimized window draws no conversation, and restoring it must
+        // not mark the last open chat as read.
+        if ctx.input(|input| input.viewport().minimized) == Some(true) {
+            self.close_chats_when_unattended();
+        }
         // Close the window and continue headless when background mode is
         // enabled. Decided here rather than in `frame_ui`, which eframe skips
         // for a minimized window: closing one from the taskbar quit instead.
@@ -10448,6 +10480,7 @@ impl App {
                 crate::emoji::set_style(
                     self.settings.gb.emoji_style,
                     self.settings.gb.emoji_custom_dir.clone(),
+                    self.settings.gb.emoji_custom_font.clone(),
                     Some(self.dirs.cache.clone()),
                 );
                 ctx.request_repaint();
@@ -10458,6 +10491,27 @@ impl App {
                 std::thread::spawn(move || {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         let _ = tx.send(crate::gb::GbBgEvent::EmojiDirPicked(path));
+                        waker.wake();
+                    }
+                });
+            }
+            Action::GbPickEmojiFont => {
+                let tx = self.gb.ensure_bg_channel();
+                let waker = self.waker.clone();
+                let state = self.dirs.state.clone();
+                std::thread::spawn(move || {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("TrueType fonts", &["ttf"])
+                        .pick_file()
+                    {
+                        match crate::emoji::import_custom_font(&path, &state) {
+                            Ok(stored) => {
+                                let _ = tx.send(crate::gb::GbBgEvent::EmojiFontPicked(stored));
+                            }
+                            Err(error) => {
+                                let _ = tx.send(crate::gb::GbBgEvent::ToastErr(error));
+                            }
+                        }
                         waker.wake();
                     }
                 });
@@ -13344,8 +13398,8 @@ impl App {
     }
 
     /// Hides everything behind the lock screen. What was open stays open
-    /// for after the unlock, except what plays, records, or shows beyond the
-    /// window: media stops, a recording is discarded, the locked-chats folder
+    /// for after the unlock, unless Close the chat when locked or minimized
+    /// is on. Media stops, a recording is discarded, the locked-chats folder
     /// closes, and notifications already on the desktop are withdrawn.
     pub fn lock_app(&mut self) {
         if self.settings.app_lock_hash.is_none() || self.app_lock.is_locked() {
@@ -13377,6 +13431,7 @@ impl App {
             self.search.clear();
             self.search_hits.clear();
         }
+        self.close_chats_when_unattended();
         self.copy_rows
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -15634,9 +15689,23 @@ impl App {
                         crate::emoji::set_style(
                             self.settings.gb.emoji_style,
                             self.settings.gb.emoji_custom_dir.clone(),
+                            self.settings.gb.emoji_custom_font.clone(),
                             Some(self.dirs.cache.clone()),
                         );
                         self.toast(format!("Custom emoji folder set: {}", path.display()));
+                    }
+                    crate::gb::GbBgEvent::EmojiFontPicked(path) => {
+                        self.settings.gb.emoji_custom_font = Some(path.clone());
+                        self.settings.gb.emoji_style = crate::emoji::EmojiStyle::CustomFont;
+                        self.mark_settings_dirty();
+                        crate::emoji::set_style(
+                            self.settings.gb.emoji_style,
+                            self.settings.gb.emoji_custom_dir.clone(),
+                            self.settings.gb.emoji_custom_font.clone(),
+                            Some(self.dirs.cache.clone()),
+                        );
+                        ctx.request_repaint();
+                        self.toast(format!("Custom emoji font set: {}", path.display()));
                     }
                     crate::gb::GbBgEvent::StatusMediaPicked {
                         path,
@@ -21798,6 +21867,45 @@ mod tests {
         app.check_tray_wait(Instant::now() + TRAY_WAIT + Duration::from_secs(1));
         assert!(app.wants_show, "no panel came: the window shows");
         assert_eq!(app.headless_frame(&ctx), Headless::Show);
+    }
+
+    fn minimize_window(app: &mut App) {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput::default();
+        let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+        info.minimized = Some(true);
+        let mut output = ctx.run_ui(input, |ui| app.window_logic(ui.ctx()));
+        output.textures_delta.clear();
+    }
+
+    /// Minimizing leaves the conversation open unless the setting asks to
+    /// close it, so restoring the window cannot mark that chat as read.
+    #[test]
+    fn minimizing_closes_the_open_chat_when_the_setting_is_on() {
+        let mut app = app();
+        let chat = Chat::new("peer@s.whatsapp.net".into(), "Peer".into());
+        app.chats.push(chat.clone());
+        app.open_chat = Some(chat.id.clone());
+        app.composer = "still typing".into();
+        minimize_window(&mut app);
+        assert_eq!(app.open_chat.as_deref(), Some(chat.id.as_str()));
+        assert_eq!(app.composer, "still typing");
+
+        app.settings.gb.close_chat_when_unattended = true;
+        minimize_window(&mut app);
+        assert_eq!(app.open_chat, None);
+        assert!(app.composer.is_empty());
+        assert_eq!(
+            app.drafts.get(&chat.id).map(String::as_str),
+            Some("still typing")
+        );
+
+        let mut update = chat;
+        update.unread = 2;
+        app.window_focused = true;
+        app.window_hidden = false;
+        app.handle_chat_updated(update, true);
+        assert_eq!(app.chat("peer@s.whatsapp.net").unwrap().unread, 2);
     }
 
     /// eframe runs only the logic pass for a minimized window, so closing one
@@ -31576,6 +31684,43 @@ mod app_lock_tests {
         chat.unread = 1;
         app.handle_chat_updated(chat, true);
         assert_eq!(app.chat(CHAT).unwrap().unread, 1);
+    }
+
+    #[test]
+    fn locking_leaves_the_open_chat_unless_the_setting_asks_to_close_it() {
+        let mut app = unlocked_app();
+        app.chats.push(Chat::new(CHAT.into(), "Ada".into()));
+        app.open_chat = Some(CHAT.into());
+        app.composer = "half-written".into();
+        app.lock_app();
+        assert_eq!(app.open_chat.as_deref(), Some(CHAT));
+        assert_eq!(app.composer, "half-written");
+
+        app.app_lock.release();
+        app.settings.gb.close_chat_when_unattended = true;
+        app.lock_app();
+        assert_eq!(app.open_chat, None);
+        assert!(app.composer.is_empty());
+        assert_eq!(
+            app.drafts.get(CHAT).map(String::as_str),
+            Some("half-written")
+        );
+    }
+
+    #[test]
+    fn a_locked_start_closes_the_remembered_chat_when_the_setting_is_on() {
+        let mut kept = settings(Some(PASSWORD));
+        kept.last_chat = Some(CHAT.into());
+        let app = app_with(kept);
+        assert!(app.app_lock.is_locked());
+        assert_eq!(app.open_chat.as_deref(), Some(CHAT));
+
+        let mut closed = settings(Some(PASSWORD));
+        closed.last_chat = Some(CHAT.into());
+        closed.gb.close_chat_when_unattended = true;
+        let app = app_with(closed);
+        assert!(app.app_lock.is_locked());
+        assert_eq!(app.open_chat, None);
     }
 
     #[test]

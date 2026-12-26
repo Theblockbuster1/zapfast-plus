@@ -4042,6 +4042,8 @@ pub enum Action {
     GbSetEmojiStyle(crate::emoji::EmojiStyle),
     /// Opens a folder picker for a custom emoji image directory (module 47).
     GbPickEmojiDir,
+    /// Opens a file picker for a custom emoji TTF skin (module 47).
+    GbPickEmojiFont,
     /// Clears cached downloaded emoji style images from disk (module 47).
     GbClearEmojiCache,
     /// Toggles internal Do Not Disturb mode (pauses WhatsApp link and silences notifications).
