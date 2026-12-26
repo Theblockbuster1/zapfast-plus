@@ -991,6 +991,9 @@ pub struct GbSettings {
     pub hide_second_tick: bool,
     /// 3. Send read receipts only after replying in a chat.
     pub read_receipts_on_reply: bool,
+    /// Close the open chat while ZapFast is locked or the window is minimized,
+    /// so unlocking or restoring the window does not send a read receipt.
+    pub close_chat_when_unattended: bool,
     /// 4. Ghost mode: freeze last seen, hide typing/recording, block read/status receipts.
     pub ghost_mode: bool,
     /// 4b. Sync server-side account privacy (`last`, `online`, `readreceipts`) while Ghost Mode is active.
@@ -1124,6 +1127,8 @@ pub struct GbSettings {
     pub emoji_style: crate::emoji::EmojiStyle,
     /// 47b. Custom directory for `EmojiStyle::CustomDir` PNG/SVG overrides.
     pub emoji_custom_dir: Option<PathBuf>,
+    /// 47c. Copied TTF path for `EmojiStyle::CustomFont`.
+    pub emoji_custom_font: Option<PathBuf>,
     /// DND. Internal Do Not Disturb mode (pauses WhatsApp connection and silences alerts).
     pub dnd_mode: bool,
 }
@@ -1134,6 +1139,7 @@ impl Default for GbSettings {
             freeze_last_seen: false,
             hide_second_tick: false,
             read_receipts_on_reply: false,
+            close_chat_when_unattended: false,
             ghost_mode: false,
             ghost_sync_account_privacy: true,
             anti_delete_messages: false,
@@ -1203,6 +1209,7 @@ impl Default for GbSettings {
             notify_hide_caller: false,
             emoji_style: crate::emoji::EmojiStyle::default(),
             emoji_custom_dir: None,
+            emoji_custom_font: None,
             dnd_mode: false,
         }
     }
@@ -1740,6 +1747,8 @@ pub enum GbBgEvent {
     },
     /// User picked a folder for `EmojiStyle::CustomDir` (module 47).
     EmojiDirPicked(PathBuf),
+    /// User picked and stored a TTF for `EmojiStyle::CustomFont` (module 47).
+    EmojiFontPicked(PathBuf),
     /// User picked an image or video file to publish as a Status update (modules 30 & 31).
     StatusMediaPicked {
         path: PathBuf,
@@ -2412,6 +2421,19 @@ mod tests {
     }
 
     #[test]
+    fn close_chat_when_unattended_defaults_off_and_round_trips() {
+        let legacy: GbSettings = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.close_chat_when_unattended);
+        let settings = GbSettings {
+            close_chat_when_unattended: true,
+            ..GbSettings::default()
+        };
+        let saved = serde_json::to_string(&settings).unwrap();
+        let loaded: GbSettings = serde_json::from_str(&saved).unwrap();
+        assert!(loaded.close_chat_when_unattended);
+    }
+
+    #[test]
     fn screen_privacy_options_preserve_defaults_and_individual_choices() {
         let legacy: GbSettings = serde_json::from_str(r#"{"privacy_blur_mode":true}"#).unwrap();
         assert!(
@@ -2902,6 +2924,7 @@ mod tests {
         assert!(!legacy.notify_hide_caller);
         assert_eq!(legacy.emoji_style, crate::emoji::EmojiStyle::System);
         assert_eq!(legacy.emoji_custom_dir, None);
+        assert_eq!(legacy.emoji_custom_font, None);
         assert!(!legacy.dnd_mode);
     }
 

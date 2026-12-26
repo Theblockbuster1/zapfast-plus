@@ -1813,6 +1813,7 @@ fn interface_section(app: &App) -> Section {
             translated(locale, "Emoji style"),
             translated(locale, "Emoji preview"),
             translated(locale, "Custom emoji folder"),
+            translated(locale, "Custom emoji font"),
             translated(locale, "Clear emoji cache"),
         ],
         move |ui, app| {
@@ -1857,6 +1858,17 @@ fn interface_section(app: &App) -> Section {
                 if theme::soft_button(
                     ui,
                     &palette,
+                    Some(Icon::Smile),
+                    &gettext(locale, "Choose custom emoji font (TTF)…"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::GbPickEmojiFont);
+                }
+                if theme::soft_button(
+                    ui,
+                    &palette,
                     Some(Icon::Trash),
                     &gettext(locale, "Clear emoji cache"),
                     false,
@@ -1871,6 +1883,15 @@ fn interface_section(app: &App) -> Section {
                     ui,
                     gettext(locale, "Custom emoji folder: {path}")
                         .replace("{path}", &dir.display().to_string()),
+                    theme::regular(11.5),
+                    palette.secondary,
+                );
+            }
+            if let Some(font) = &app.settings.gb.emoji_custom_font {
+                theme::text(
+                    ui,
+                    gettext(locale, "Custom emoji font: {path}")
+                        .replace("{path}", &font.display().to_string()),
                     theme::regular(11.5),
                     palette.secondary,
                 );

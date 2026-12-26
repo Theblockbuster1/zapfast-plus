@@ -104,7 +104,7 @@ All extra controls live under the GB sections in Settings and in chat/message co
 
 ### Interface, updates, and branding
 - Default AMOLED Crimson theme with pure black backgrounds (`#000000`), white text and inactive sidebar icons, crimson active controls and accents, and a full-colour black-and-red taskbar/tray icon
-- Runtime emoji style switcher (System, Noto, Monochrome, Twemoji, OpenMoji, Apple, Facebook, and custom local PNG/SVG folders) with live preview and cache management
+- Runtime emoji style switcher (System, Noto, Monochrome, Twemoji, OpenMoji, Apple, Facebook, custom local PNG/SVG folders, and uploaded colour TTF fonts) with live preview and cache management
 - Automatic update modal with a blurred fullscreen backdrop whenever a new GitHub release is published: detects the user's OS and Linux distribution/package format (Windows MSI/ZIP, macOS Universal DMG, Linux AppImage, `.deb`, `.rpm`, Flatpak, or local binary), verifies SHA-256 checksums, downloads and installs the new release in one click, and restarts while preserving the user's login, chats, stickers, and settings
 - Optional GB-style top filter tabs (Chats, Unread, Groups, Favorites) with unread counters
 - Unlimited local pinned chats (persisted locally beyond WhatsApp's 3-pin sync limit)

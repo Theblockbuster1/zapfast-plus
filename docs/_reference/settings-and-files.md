@@ -242,6 +242,10 @@ name or description, in the interface language or in English.
   as on the phone. Group receipts and voice-message played receipts are
   unaffected.
 - **Show when you are typing**: send typing and recording state.
+- **Close the chat when locked or minimized**: off by default. When on,
+  locking ZapFast or minimizing the window closes the open conversation on
+  every linked account. Unlocking or restoring the window then shows the chat
+  list, so a conversation you are not looking at is not marked as read.
 - **Last seen**, **Online**, **Profile photo**, **About**, **Groups**, **Read
   receipts**, **Calls**: your WhatsApp account privacy, stored on WhatsApp's
   servers and shared with your phone. They can be changed while connected.
@@ -321,6 +325,8 @@ While locked, the window shows only the lock screen. Messages keep arriving
 but stay unread, and notifications say only "New message", without the chat,
 sender, text, or picture. Clicking one opens the message after you unlock.
 Voice messages and videos stop, and a recording in progress is discarded.
+With **Close the chat when locked or minimized** on, unlocking shows the chat
+list with no conversation open.
 
 Wrong passwords make the next try wait, up to half a minute. **Forgot
 password? Unlink this computer** is the only way back in without it: it
