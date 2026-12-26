@@ -155,6 +155,7 @@ cargo run --features demo -- --demo
 - **[JF-C0des](https://github.com/JF-C0des)**: [PR #5](https://github.com/lucasapolinarioo/zapfast-plus/pull/5)
 - **[matheus-mr](https://github.com/matheus-mr)**: [PR #23](https://github.com/lucasapolinarioo/zapfast-plus/pull/23)
 - **[ireallywantthatname](https://github.com/ireallywantthatname)**: [PR #36](https://github.com/lucasapolinarioo/zapfast-plus/pull/36)
+- **[SirCrownguard](https://github.com/SirCrownguard)**: [PR #40](https://github.com/lucasapolinarioo/zapfast-plus/pull/40), [PR #41](https://github.com/lucasapolinarioo/zapfast-plus/pull/41)
 <!-- FORK-CONTRIBUTORS:END -->
 - **[Carmine Paolino](https://paolino.me)** and all upstream [crmne/zapfast](https://github.com/crmne/zapfast) contributors
 
@@ -173,4 +174,5 @@ Licensed under the [MIT License](LICENSE). Notification sounds in `assets/sounds
 <a href="https://github.com/lucasapolinarioo/zapfast-plus/pulls?q=is:pr%20is:merged%20author:JF-C0des" title="@JF-C0des"><img src=".github/contributors/JF-C0des.svg" width="64" height="64" alt="@JF-C0des" /></a>
 <a href="https://github.com/lucasapolinarioo/zapfast-plus/pulls?q=is:pr%20is:merged%20author:matheus-mr" title="@matheus-mr"><img src=".github/contributors/matheus-mr.svg" width="64" height="64" alt="@matheus-mr" /></a>
 <a href="https://github.com/lucasapolinarioo/zapfast-plus/pulls?q=is:pr%20is:merged%20author:ireallywantthatname" title="@ireallywantthatname"><img src=".github/contributors/ireallywantthatname.svg" width="64" height="64" alt="@ireallywantthatname" /></a>
+<a href="https://github.com/lucasapolinarioo/zapfast-plus/pulls?q=is:pr%20is:merged%20author:SirCrownguard" title="@SirCrownguard"><img src=".github/contributors/SirCrownguard.svg" width="64" height="64" alt="@SirCrownguard" /></a>
 <!-- FORK-CONTRIBUTORS-WIDGET:END -->
