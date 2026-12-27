@@ -410,6 +410,10 @@ pub fn agent() -> ureq::Agent {
 
 /// The Settings proxy as a reqwest proxy. reqwest reads the environment
 /// itself when this is `None`.
+pub fn https_ready() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub fn reqwest_proxy() -> Option<reqwest::Proxy> {
     from_settings().and_then(|proxy| reqwest::Proxy::all(&proxy.url).ok())
 }

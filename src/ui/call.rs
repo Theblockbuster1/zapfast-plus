@@ -63,7 +63,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // The whole window, minus the strip macOS keeps for the traffic lights.
     let screen = ctx.content_rect();
     let screen = screen.with_min_y(screen.top() + theme::titlebar_inset(ctx));
-    egui::Area::new(egui::Id::new(SURFACE))
+    egui::Area::new(egui::Id::unique(SURFACE))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -79,7 +79,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // drawn underneath.
             ui.interact(
                 screen,
-                egui::Id::new(SURFACE).with("backdrop"),
+                egui::Id::unique(SURFACE).with("backdrop"),
                 egui::Sense::click_and_drag(),
             );
             // Where ZapFast draws the title bar, the screen's top drags the
@@ -531,7 +531,7 @@ fn own_preview(
         let size = fit_inside(Rect::from_min_size(area.min, bounds), image_size(&image)).size();
         let bounds = preview_movement_bounds(area, popout);
         let default_pos = preview_default_pos(bounds, size);
-        let id = ui.id().with(("call-local-preview-area", popout));
+        let id = ui.scope_id().with(("call-local-preview-area", popout));
         // The main call surface is itself a foreground Area. Keep the preview
         // above it even when clicking the surface brings it to the front.
         // The pop-out uses a CentralPanel below the foreground already.
@@ -1669,7 +1669,7 @@ mod tests {
         let bounds = window.shrink(PREVIEW_MARGIN);
         let size = vec2(80.0, 100.0);
         let start = egui::pos2(bounds.right() - size.x, bounds.top() + 48.0);
-        let id = egui::Id::new("call-preview-drag-test");
+        let id = egui::Id::unique("call-preview-drag-test");
 
         let draw = |events| {
             let input = egui::RawInput {

@@ -11,6 +11,21 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem as Native, S
 
 use crate::model::{Action, Dialog, Page};
 
+/// Replaces the running process's Dock icon, including inside a packaged app.
+pub fn set_app_icon(encoded_image: &[u8]) -> Result<(), &'static str> {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::NSData;
+
+    let main = MainThreadMarker::new().ok_or("Dock icon must change on the main thread")?;
+    let data = NSData::with_bytes(encoded_image);
+    let image = NSImage::initWithData(NSImage::alloc(), &data)
+        .ok_or("AppKit could not decode the Dock icon")?;
+    // SAFETY: the main-thread marker proves AppKit affinity; AppKit retains the image.
+    unsafe { NSApplication::sharedApplication(main).setApplicationIconImage(Some(&image)) };
+    Ok(())
+}
+
 thread_local! {
     static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) };
 }
@@ -271,7 +286,7 @@ mod tests {
         let ctx = egui::Context::default();
         let events = Arc::new(Mutex::new(Vec::new()));
         ctx.add_plugin(MenuInput(Arc::clone(&events)));
-        let id = egui::Id::new("menu-edit-fixture");
+        let id = egui::Id::unique("menu-edit-fixture");
         let mut text = String::from("draft");
         let mut frame = |event: Option<egui::Event>| {
             events.lock().unwrap().extend(event);

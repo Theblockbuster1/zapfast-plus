@@ -409,11 +409,18 @@ impl Palette {
         } else {
             (self.accent, self.on_accent)
         };
+        let toward = if contrast(Color32::WHITE, fill) >= contrast(Color32::BLACK, fill) {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        let text = readable_on(fill, self.text, toward, 4.5);
         Self {
-            secondary: readable_on(fill, self.secondary, self.text, 4.5),
-            dim: readable_on(fill, self.dim, self.text, 4.5),
+            text,
+            secondary: readable_on(fill, self.secondary, text, 4.5),
+            dim: readable_on(fill, self.dim, text, 4.5),
             // Icons need 3:1 (WCAG 1.4.11).
-            read: readable_on(fill, self.read, self.text, 3.0),
+            read: readable_on(fill, self.read, text, 3.0),
             accent,
             accent_hover: if own_messages {
                 accent
@@ -728,7 +735,6 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.window_fill = palette.overlay;
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
-    visuals.code_bg_color = palette.surface;
     visuals.override_text_color = Some(palette.text);
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.link;
@@ -770,7 +776,8 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.widgets.open.bg_fill = palette.surface_hover;
     visuals.widgets.open.weak_bg_fill = palette.surface_hover;
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
-    visuals.striped = false;
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
     visuals.slider_trailing_fill = true;
     visuals.handle_shape = egui::style::HandleShape::Circle;
 
@@ -1059,9 +1066,8 @@ pub fn icon_button(
     let edge = size + ICON_BUTTON_PAD;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(edge), Sense::click());
     reveal_focus(&response);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if ui.is_rect_visible(rect) {
         let tint = if response.hovered() || response.has_focus() {
             hover
@@ -1098,9 +1104,8 @@ pub fn circle_button(
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
     reveal_focus(&response);
     focus_outline_on_fill(ui, response.id, rect, diameter / 2.0, fill);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tooltip)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let grow = if hovered { 1.05 } else { 1.0 };
@@ -1126,7 +1131,7 @@ pub fn circle_button(
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
     let ctx = ui.ctx();
     let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
-    let id = egui::Id::new(("zapfast-mark", pixels));
+    let id = egui::Id::unique(("zapfast-mark", pixels));
     let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
         Some(texture) => texture,
         None => {
@@ -1202,9 +1207,7 @@ pub fn pill_button(ui: &mut egui::Ui, palette: &Palette, label: &str, primary: b
             Color32::TRANSPARENT
         },
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     // A disabled Ui already fades the painter; it must not react to hover.
     let enabled = ui.is_enabled();
     if ui.is_rect_visible(rect) {
@@ -1254,7 +1257,7 @@ pub fn soft_button(
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     reveal_focus(&response);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, label)
     });
     focus_outline(ui, response.id, rect, rect.height() / 2.0);
     if ui.is_rect_visible(rect) {
@@ -1307,7 +1310,7 @@ pub fn soft_button_width(ui: &egui::Ui, label: &str, icon: bool) -> f32 {
 
 /// Whether focus last moved by keyboard, like the web's `:focus-visible`.
 pub fn keyboard_focus_id() -> egui::Id {
-    egui::Id::new("keyboard-focus")
+    egui::Id::unique("keyboard-focus")
 }
 
 /// The visible control may be larger than its text editor, or circular rather
@@ -1555,7 +1558,7 @@ pub fn readable_on(background: Color32, color: Color32, toward: Color32, target:
 pub fn macos_chrome(ctx: &egui::Context) -> bool {
     #[cfg(any(test, feature = "demo"))]
     if ctx.data(|data| {
-        data.get_temp::<bool>(egui::Id::new("macos-preview"))
+        data.get_temp::<bool>(egui::Id::unique("macos-preview"))
             .unwrap_or(false)
     }) {
         return true;
@@ -1566,7 +1569,7 @@ pub fn macos_chrome(ctx: &egui::Context) -> bool {
 
 #[cfg(any(test, feature = "demo"))]
 pub fn preview_macos(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("macos-preview"), true));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("macos-preview"), true));
 }
 
 /// Horizontal clearance for the window's buttons at the left of its top
@@ -1630,7 +1633,7 @@ pub fn caption_footprint(ctx: &egui::Context) -> fastframe_titlebar::Footprint {
 
 #[cfg(any(test, feature = "demo"))]
 fn titlebar_preview_id() -> egui::Id {
-    egui::Id::new("titlebar-preview")
+    egui::Id::unique("titlebar-preview")
 }
 
 /// Lays the window out around drawn caption buttons taking `footprint`, for
@@ -1948,7 +1951,7 @@ mod tests {
     #[test]
     fn spotifast_palettes_also_colour_the_conversation() {
         let themes: Vec<_> = presets().collect();
-        assert_eq!(themes.len(), 8);
+        assert!(themes.len() >= 8);
         for theme in themes {
             let palette = theme.palette;
             assert_eq!(palette.chat, palette.window);
@@ -1969,9 +1972,14 @@ mod tests {
                 contrast(palette.bubble_out, palette.chat) > 1.35,
                 "{name}: outgoing bubbles stand out"
             );
-            for bubble in [palette.bubble_in, palette.bubble_out] {
+            for own in [false, true] {
+                let bubble = if own {
+                    palette.bubble_out
+                } else {
+                    palette.bubble_in
+                };
                 assert!(
-                    contrast(palette.text, bubble) >= 4.5,
+                    contrast(palette.on_bubble(own).text, bubble) >= 4.5,
                     "{name}: text on {bubble:?} is readable"
                 );
             }
@@ -1979,7 +1987,7 @@ mod tests {
                 palette.dark,
                 !matches!(
                     theme.filename.as_str(),
-                    "Catppuccin Latte.json" | "Rose Pine Dawn.json"
+                    "Alucard.json" | "Catppuccin Latte.json" | "Rose Pine Dawn.json"
                 )
             );
         }

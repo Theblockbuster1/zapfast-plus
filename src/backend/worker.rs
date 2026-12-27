@@ -60,6 +60,7 @@ mod interactive;
 mod link_preview;
 mod link_preview_setting;
 mod link_watch;
+mod mp4_index;
 mod new_group;
 mod poll_history;
 mod polls;
@@ -9135,6 +9136,7 @@ impl Worker {
             | Command::SendSticker { chat, .. }
             | Command::SendGif { chat, .. }
             | Command::SendLocation { chat, .. }
+            | Command::SendContact { chat, .. }
             | Command::CreatePoll { chat, .. } => Some(chat),
             // A batch goes to every recipient or to none of them.
             Command::Forward { to_chats, .. }
@@ -9277,6 +9279,11 @@ impl Worker {
                 preview,
             } => self.send_text(chat, text, quoting, mentions, preview),
             Command::FetchLinkPreview { url } => self.fetch_link_preview(url),
+            Command::SendContact {
+                chat,
+                contact,
+                name,
+            } => self.send_contact(chat, &contact, name),
             Command::SendLocation {
                 chat,
                 latitude,
@@ -9453,7 +9460,8 @@ impl Worker {
                 query,
                 from,
                 until,
-            } => self.search_chat_messages(chat, query, from, until),
+                limit,
+            } => self.search_chat_messages(chat, query, from, until, limit),
             Command::LoadStarred => self.emit_starred(),
             Command::SetStar {
                 chat,
@@ -12275,6 +12283,58 @@ impl Worker {
         }));
     }
 
+    /// Sends a named phone number as a WhatsApp contact card.
+    fn send_contact(&mut self, chat: ChatId, contact: &str, name: String) {
+        let Some(phone) = crate::model::phone_of(contact) else {
+            self.emit(Event::Error("This contact has no phone number".into()));
+            return;
+        };
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                "Connect to WhatsApp to send this contact".into(),
+            ));
+            return;
+        };
+        let name = card_line(&name);
+        let vcard = contact_vcard(&name, phone);
+        let mut message = outgoing_contact(&name, &vcard);
+        let expiration = self.apply_ephemeral(&chat, &mut message);
+        let id = client.generate_message_id().into_string();
+        let row = Message {
+            id: id.clone(),
+            chat: chat.clone(),
+            sender: self.me(),
+            sender_name: None,
+            from_me: true,
+            timestamp: crate::util::now(),
+            content: Content::Contact {
+                display_name: name,
+                vcard,
+            },
+            status: Delivery::Pending,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        self.store_message(row, Some(message.encode_to_vec()), None);
+        tokio::spawn(send_outgoing(
+            client,
+            self.commands.clone(),
+            chat,
+            jid,
+            id,
+            message,
+            expiration,
+            None,
+        ));
+    }
+
     /// Sends a spot as a location, keeping the row locally the way a phone
     /// does, so the bubble shows before the phone acknowledges it.
     fn send_location(
@@ -14128,8 +14188,6 @@ impl Worker {
 
     /// How many in-chat matches the pane lists. One more is asked for, so a
     /// full page can be told apart from a truncated one.
-    const CHAT_SEARCH_LIMIT: usize = 80;
-
     /// Answers the info panel with a chat's media, documents and links, or
     /// with why they could not be listed. A listing asked for while private
     /// content is withheld waits, as a transcript page does, so the panel is
@@ -14166,19 +14224,17 @@ impl Worker {
         query: String,
         from: Option<i64>,
         until: Option<i64>,
+        limit: usize,
     ) {
-        match self.archive.search_chat_messages(
-            &chat,
-            &query,
-            from,
-            until,
-            Self::CHAT_SEARCH_LIMIT + 1,
-        ) {
+        match self
+            .archive
+            .search_chat_messages(&chat, &query, from, until, limit.saturating_add(1))
+        {
             Ok(mut messages) => {
                 // The extra row is not shown: it is how the pane learns the
                 // archive held more, so it can say the list was cut.
-                let truncated = messages.len() > Self::CHAT_SEARCH_LIMIT;
-                messages.truncate(Self::CHAT_SEARCH_LIMIT);
+                let truncated = messages.len() > limit;
+                messages.truncate(limit);
                 for message in &mut messages {
                     self.polish(message);
                 }
@@ -14187,11 +14243,21 @@ impl Worker {
                     query,
                     from,
                     until,
+                    limit,
                     messages,
                     truncated,
                 });
             }
-            Err(error) => self.emit(Event::Error(format!("Could not search: {error}"))),
+            Err(error) => {
+                self.emit(Event::Error(format!("Could not search: {error}")));
+                self.emit(Event::ChatSearchFailed {
+                    chat,
+                    query,
+                    from,
+                    until,
+                    limit,
+                });
+            }
         }
     }
 
@@ -16650,6 +16716,33 @@ fn silence_everyone(context: &mut wa::ContextInfo) {
 /// A location message: the coordinates and nothing else, because a computer
 /// has no place name to send. A quote rides inside the location, where a
 /// phone puts it.
+/// Strip control characters so a name cannot inject a vCard property.
+fn card_line(name: &str) -> String {
+    name.split(char::is_control)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn contact_vcard(name: &str, phone: &str) -> String {
+    let name = card_line(name)
+        .replace('\\', "\\\\")
+        .replace(';', "\\;")
+        .replace(',', "\\,");
+    format!(
+        "BEGIN:VCARD\nVERSION:3.0\nN:;{name};;;\nFN:{name}\nTEL;type=CELL;waid={phone}:+{phone}\nEND:VCARD"
+    )
+}
+
+fn outgoing_contact(name: &str, vcard: &str) -> wa::Message {
+    let mut message = wa::Message::default();
+    let mut contact = wa::message::ContactMessage::default();
+    contact.display_name = Some(name.to_owned());
+    contact.vcard = Some(vcard.to_owned());
+    message.contact_message = MessageField::some(contact);
+    message
+}
+
 fn outgoing_location(
     latitude: f64,
     longitude: f64,
@@ -18196,6 +18289,20 @@ async fn prepare_video_from_path(
         (path.to_path_buf(), size, false)
     };
 
+    let (send_path, move_temp) = if is_mp4 && !move_temp {
+        let source = send_path.clone();
+        let directory = transcode_dir.to_path_buf();
+        match tokio::task::spawn_blocking(move || mp4_index::index_first_file(&source, &directory))
+            .await
+            .map_err(|error| error.to_string())??
+        {
+            Some(indexed) => (indexed, true),
+            None => (send_path, false),
+        }
+    } else {
+        (send_path, move_temp)
+    };
+
     if uploading.is_some_and(Uploading::cancelled) {
         if move_temp {
             let _ = tokio::fs::remove_file(&send_path).await;
@@ -18429,6 +18536,10 @@ async fn prepare_media(
     let size = bytes.len() as u64;
     let mime_owned = mime.to_owned();
     if whatsapp_video_mime(mime) {
+        // Phones refuse an MP4 whose index follows its media.
+        let bytes = tokio::task::spawn_blocking(move || mp4_index::index_first(bytes))
+            .await
+            .map_err(|error| error.to_string())?;
         // The picture, size, and length phones show before downloading it.
         // Reading a second of frames takes a moment, so off the runtime.
         let poster = {
@@ -20218,6 +20329,17 @@ mod tests {
         assert!(played_receipt_goes(false, true));
         // Off, but the library does not know yet: it would tell the sender.
         assert!(!played_receipt_goes(false, false));
+    }
+
+    #[test]
+    fn sent_contact_card_escapes_names_and_carries_the_whatsapp_number() {
+        let card = contact_vcard("Ana; Jo, Jr\\ Filho", "5511999990000");
+        assert!(card.contains("FN:Ana\\; Jo\\, Jr\\\\ Filho"));
+        assert!(card.contains("TEL;type=CELL;waid=5511999990000:+5511999990000"));
+        let message = outgoing_contact("Ana", &card);
+        let contact = message.contact_message.as_option().expect("contact");
+        assert_eq!(contact.display_name.as_deref(), Some("Ana"));
+        assert_eq!(contact.vcard.as_deref(), Some(card.as_str()));
     }
 
     #[test]

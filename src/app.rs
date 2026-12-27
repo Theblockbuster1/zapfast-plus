@@ -525,6 +525,8 @@ pub struct App {
     pub chat_search_hits: Vec<Message>,
     /// Whether the archive held more matches than the pane lists.
     pub chat_search_truncated: bool,
+    /// Number of matches requested for the current query and day.
+    chat_search_limit: usize,
     /// Whether an answer for the current query and day is still due.
     pub chat_search_pending: bool,
     /// The result the arrow keys have reached, if any.
@@ -575,6 +577,9 @@ pub struct App {
     pub chat_lock_confirm: String,
     pub chat_lock_error: bool,
     pub new_chat_search: String,
+    pub send_contact_search: String,
+    pub send_contact_picked: Option<ChatId>,
+    pub focus_send_contact: bool,
     /// Last answer from the slow code verifier, keyed by what was checked.
     chat_lock_check: std::cell::RefCell<Option<(String, Option<String>, bool)>>,
     /// Receipts of the message whose "Message info" is open.
@@ -865,6 +870,7 @@ pub struct App {
     /// What the Settings page is filtered by.
     pub settings_search: String,
     pub focus_settings_search: bool,
+    pub settings_section: String,
     pub quit_requested: bool,
     pub window_focused: bool,
     /// A notification went out this frame: highlight the taskbar entry of a
@@ -908,6 +914,7 @@ pub struct App {
     /// The ringback and ringtone, played on the default output in the real
     /// app and only tracked in tests and demos.
     call_tones: crate::call_tones::Tones,
+    keep_awake: crate::keep_awake::KeepAwake,
     /// The call the reader hung up or declined here: it left the screen at
     /// once, and the worker's last updates about it are not drawn again.
     call_dismissed: Option<u64>,
@@ -1320,7 +1327,11 @@ impl fastframe_shell::Resident for App {
 
     fn headless_frame(&mut self, ctx: &egui::Context) -> fastframe_shell::Headless {
         self.background_frame(ctx);
-        self.check_tray_wait(Instant::now());
+        let now = Instant::now();
+        self.check_tray_wait(now);
+        if let Some(left) = self.next_clock_deadline(now) {
+            ctx.request_repaint_after(left);
+        }
         if self.quit_requested {
             fastframe_shell::Headless::Quit
         } else if self.wants_show {
@@ -1396,6 +1407,7 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
         Event::Menu(TRAY_LOCK) => Action::LockApp,
         Event::Menu(TRAY_QUIT) => Action::Quit,
         Event::Menu(_) => return None,
+        _ => return None,
     })
 }
 
@@ -1405,13 +1417,13 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
 ///
 /// "Lock ZapFast" is always in the menu, hidden without a password;
 /// `App::sync_tray` shows or hides it as the password is set or removed.
-fn tray_config(lockable: bool) -> fastframe_tray::Config {
+fn tray_config(lockable: bool, style: crate::gb::AppIconStyle) -> fastframe_tray::Config {
     use fastframe_tray::MenuItem;
     fastframe_tray::Config {
         id: "zapfast",
         title: "ZapFast".into(),
-        icon: crate::util::app_icon_rgba,
-        // Keep the full-colour AMOLED black and red logo in the taskbar/tray.
+        icon: crate::util::tray_icons_for(style, 0).0,
+        // Keep the selected full-colour icon in the taskbar and tray.
         template_icon: None,
         // The icon changes with the unread count, which a host that has the
         // installed icon's name would draw instead.
@@ -1508,6 +1520,7 @@ impl App {
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
+        app.keep_awake = crate::keep_awake::KeepAwake::new(true);
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
             "zapfast",
         )));
@@ -1700,6 +1713,7 @@ impl App {
             chat_search: String::new(),
             chat_search_hits: Vec::new(),
             chat_search_truncated: false,
+            chat_search_limit: crate::model::CHAT_SEARCH_PAGE,
             chat_search_pending: false,
             chat_search_selected: None,
             chat_search_day: None,
@@ -1712,6 +1726,9 @@ impl App {
             chat_lock_confirm: String::new(),
             chat_lock_error: false,
             new_chat_search: String::new(),
+            send_contact_search: String::new(),
+            send_contact_picked: None,
+            focus_send_contact: false,
             chat_lock_check: Default::default(),
             message_receipts: None,
             receipts_watch: None,
@@ -1845,6 +1862,7 @@ impl App {
             focus_search: false,
             settings_search: String::new(),
             focus_settings_search: false,
+            settings_section: "Appearance".into(),
             quit_requested: false,
             window_focused: false,
             wants_attention: false,
@@ -1862,6 +1880,7 @@ impl App {
             call_rings: None,
             call_answering: None,
             call_tones: Default::default(),
+            keep_awake: Default::default(),
             call_dismissed: None,
             call_cancel: None,
             call_placed: None,
@@ -2432,6 +2451,25 @@ impl App {
         self.tray.is_some()
     }
 
+    /// The new shell sleeps between headless passes. Wake it for work that
+    /// otherwise becomes due only because time has passed.
+    fn next_clock_deadline(&self, now: Instant) -> Option<Duration> {
+        let settings = self
+            .settings_dirty
+            .then(|| self.last_settings_save + Duration::from_secs(2));
+        let update = (self.settings.check_for_updates && !self.backend.is_offline())
+            .then(|| {
+                self.last_update_check
+                    .map(|at| at + crate::updates::CHECK_INTERVAL)
+            })
+            .flatten();
+        [self.tray_wait, settings, update]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|due| due.saturating_duration_since(now))
+    }
+
     /// Ends a hidden start's wait for a panel: a panel showing the tray item
     /// keeps the window hidden, and none by the deadline shows it, since
     /// nothing else could bring it back.
@@ -2523,8 +2561,10 @@ impl App {
             return;
         }
         let waker = self.waker.clone();
-        self.tray =
-            fastframe_tray::Tray::spawn(tray_config(self.tray_lockable), move || waker.wake());
+        self.tray = fastframe_tray::Tray::spawn(
+            tray_config(self.tray_lockable, self.settings.gb.app_icon_style),
+            move || waker.wake(),
+        );
         // No session bus, say: asked again only if the setting is turned
         // back on, not on every frame.
         self.tray_failed = self.tray.is_none();
@@ -2559,7 +2599,8 @@ impl App {
         if level != self.tray_badge
             && let Some(tray) = &mut self.tray
         {
-            let (icon, _template) = crate::util::tray_icons(count);
+            let (icon, _template) =
+                crate::util::tray_icons_for(self.settings.gb.app_icon_style, count);
             tray.set_icon(icon, None);
             self.tray_badge = level;
         }
@@ -2902,7 +2943,7 @@ impl App {
         });
         ctx.data_mut(|data| {
             data.insert_temp(
-                egui::Id::new("copy-rows"),
+                egui::Id::unique("copy-rows"),
                 std::sync::Arc::clone(&self.copy_rows),
             );
         });
@@ -3053,6 +3094,7 @@ impl App {
             Some(
                 Dialog::CreatePoll(chat)
                     | Dialog::SendLocation(chat)
+                    | Dialog::SendContact(chat)
                     | Dialog::ConfirmDeleteChat(chat)
                     | Dialog::ConfirmClearChat(chat)
             ) if chat == id
@@ -3262,6 +3304,20 @@ impl App {
     /// Resolves an address-book, push, phone-number, or fallback name.
     pub fn display_name(&self, id: &str) -> String {
         self.display_name_or(id, None)
+    }
+
+    /// The name written on a shared contact card.
+    pub(crate) fn card_name(&self, id: &str) -> String {
+        self.contacts
+            .get(id)
+            .and_then(Contact::display_name)
+            .map_or_else(
+                || {
+                    let name = self.display_name(id);
+                    name.strip_prefix('~').map(str::to_owned).unwrap_or(name)
+                },
+                str::to_owned,
+            )
     }
 
     /// Resolves a consistent display name using settings and an optional
@@ -4399,6 +4455,7 @@ impl App {
                 query,
                 from,
                 until,
+                limit,
                 messages,
                 truncated,
             } => {
@@ -4411,11 +4468,35 @@ impl App {
                     && query == self.chat_search.trim()
                     && from == want_from
                     && until == want_until
+                    && limit == self.chat_search_limit
                 {
+                    let selected = self
+                        .chat_search_selected
+                        .and_then(|index| self.chat_search_hits.get(index))
+                        .and_then(|hit| messages.iter().position(|row| row.id == hit.id));
                     self.chat_search_hits = messages;
                     self.chat_search_truncated = truncated;
                     self.chat_search_pending = false;
-                    self.chat_search_selected = None;
+                    self.chat_search_selected = selected;
+                }
+            }
+            Event::ChatSearchFailed {
+                chat,
+                query,
+                from,
+                until,
+                limit,
+            } => {
+                if live
+                    && self.open_chat.as_deref() == Some(chat.as_str())
+                    && query == self.chat_search.trim()
+                    && (from, until) == self.chat_search_range()
+                    && limit == self.chat_search_limit
+                {
+                    if limit > crate::model::CHAT_SEARCH_PAGE {
+                        self.chat_search_limit -= crate::model::CHAT_SEARCH_PAGE;
+                    }
+                    self.chat_search_pending = false;
                 }
             }
             Event::SearchHits { query, messages } => {
@@ -5940,6 +6021,16 @@ impl App {
                         "Only admins can change disappearing messages.",
                     )
                     .into_owned(),
+                    "Connect to WhatsApp to send this contact" => crate::i18n::gettext(
+                        self.locale,
+                        "Connect to WhatsApp to send this contact",
+                    )
+                    .into_owned(),
+                    "This contact has no phone number" => crate::i18n::gettext(
+                        self.locale,
+                        "This contact has no phone number",
+                    )
+                    .into_owned(),
                     _ => crate::blocking::localize_error(self.locale, message),
                 };
                 self.toast_error(shown);
@@ -6635,6 +6726,7 @@ impl App {
         self.chat_search.clear();
         self.chat_search_hits.clear();
         self.chat_search_truncated = false;
+        self.chat_search_limit = crate::model::CHAT_SEARCH_PAGE;
         self.chat_search_pending = false;
         self.chat_search_selected = None;
         self.chat_search_day = None;
@@ -6685,6 +6777,21 @@ impl App {
     /// Asks for the open chat's matches, for the query and day in force.
     fn request_chat_search(&mut self) {
         self.chat_search_selected = None;
+        self.chat_search_limit = crate::model::CHAT_SEARCH_PAGE;
+        self.send_chat_search();
+    }
+
+    fn request_more_chat_hits(&mut self) {
+        if self.chat_search_pending || !self.chat_search_truncated {
+            return;
+        }
+        self.chat_search_limit = self
+            .chat_search_limit
+            .saturating_add(crate::model::CHAT_SEARCH_PAGE);
+        self.send_chat_search();
+    }
+
+    fn send_chat_search(&mut self) {
         let query = self.chat_search.trim().to_owned();
         let (from, until) = self.chat_search_range();
         let Some(chat) = self
@@ -6705,6 +6812,7 @@ impl App {
             query,
             from,
             until,
+            limit: self.chat_search_limit,
         });
     }
 
@@ -7393,6 +7501,11 @@ impl App {
             self.search_hits.clear();
         }
         self.reset_notification_throttle(&id);
+        if self.send_contact_picked.is_none()
+            && matches!(&self.dialog, Some(Dialog::SendContact(chat)) if chat != &id)
+        {
+            self.dialog = None;
+        }
         if self.open_chat.as_deref() != Some(id.as_str()) {
             self.invalidate_composer_undo();
             self.reaction_target = None;
@@ -7558,7 +7671,7 @@ impl App {
     /// Returns keyboard focus to the open conversation when no search or
     /// overlay is active.
     fn refocus_composer(&mut self, ctx: &egui::Context) {
-        let search_focused = ctx.memory(|memory| memory.has_focus(egui::Id::new("chat-search")));
+        let search_focused = ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search")));
         if self.chat_view()
             && self.dialog.is_none()
             && self.picker.is_none()
@@ -8411,7 +8524,7 @@ impl App {
         self.custom_themes.start(
             self.dirs.config.join("themes"),
             self.settings.custom_theme.clone(),
-            &fastframe_theme::Waker::new(move || waker.wake()),
+            move || waker.wake(),
         );
     }
 
@@ -8669,7 +8782,10 @@ impl App {
             | Action::CreatePoll { chat, .. }
             | Action::VotePoll { chat, .. }
             | Action::React { chat, .. } => Some(chat.as_str()),
-            Action::SendPending { account, chat, .. } if account == &self.account().id => {
+            Action::SendPending { account, chat, .. }
+            | Action::SendContact { account, chat, .. }
+                if account == &self.account().id =>
+            {
                 Some(chat.as_str())
             }
             Action::SendGif(_)
@@ -9900,7 +10016,9 @@ impl App {
             Action::SendFiles(paths) => {
                 self.stage_files(paths);
                 if !self.pending.is_empty() {
-                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+                    ctx.memory_mut(|memory| {
+                        memory.request_focus(egui::Id::unique("composer-text"))
+                    });
                 }
             }
             Action::SendPending {
@@ -10019,6 +10137,30 @@ impl App {
                 }
                 self.mark_settings_dirty();
                 self.sync_gb_to_workers();
+            }
+            Action::GbSetAppIcon(style) => {
+                if self.settings.gb.app_icon_style != style {
+                    self.settings.gb.app_icon_style = style;
+                    self.mark_settings_dirty();
+                    if self.tray_allowed {
+                        crate::app_icon::sync_launcher_async(style, &self.dirs);
+                    }
+                    #[cfg(target_os = "macos")]
+                    if let Err(error) = crate::macos::set_app_icon(crate::util::app_icon_png(style))
+                    {
+                        log::warn!("could not set the Dock icon: {error}");
+                    }
+                    #[cfg(target_os = "linux")]
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(
+                        egui::IconData {
+                            rgba: crate::util::app_icon_rgba_for(style, 128),
+                            width: 128,
+                            height: 128,
+                        },
+                    ))));
+                    self.tray_badge = u32::MAX;
+                    self.sync_tray();
+                }
             }
             Action::GbToggleGhostMode => {
                 self.settings.gb.ghost_mode = !self.settings.gb.ghost_mode;
@@ -11695,7 +11837,7 @@ impl App {
                     });
                     self.focus_composer = true;
                     ctx.memory_mut(|memory| {
-                        memory.request_focus(egui::Id::new("composer-text"));
+                        memory.request_focus(egui::Id::unique("composer-text"));
                     });
                 }
             }
@@ -11763,6 +11905,47 @@ impl App {
             // The messages go once the phone confirmed, through
             // `Event::ChatCleared`; the chat stays either way.
             Action::ClearChat(chat) => self.backend.send(Command::ClearChat(chat)),
+            Action::PickContact(contact) => {
+                self.send_contact_picked = Some(contact);
+                self.focus_send_contact = true;
+            }
+            Action::BackToContacts => {
+                self.send_contact_picked = None;
+                self.focus_send_contact = true;
+                if matches!(&self.dialog, Some(Dialog::SendContact(chat)) if self.open_chat.as_ref() != Some(chat))
+                {
+                    self.dialog = None;
+                }
+            }
+            Action::SendContact {
+                account,
+                chat,
+                contact,
+                name,
+            } => {
+                let active = account == self.account().id;
+                let folder_open = active && self.locked_folder_open();
+                let Some(sender) = self.accounts.iter().find(|known| known.id == account) else {
+                    return;
+                };
+                if !folder_open
+                    && sender
+                        .chats
+                        .iter()
+                        .any(|known| known.id == chat && known.locked)
+                {
+                    return;
+                }
+                let on_screen = active && sender.open_chat.as_ref() == Some(&chat);
+                sender.backend.send(Command::SendContact {
+                    chat,
+                    contact,
+                    name,
+                });
+                if on_screen {
+                    self.follow_outgoing();
+                }
+            }
             Action::SetPinned(chat, pinned) => {
                 let locally_pinned = self.settings.gb.is_locally_pinned(&chat);
                 if !pinned && locally_pinned {
@@ -11838,6 +12021,10 @@ impl App {
                     self.new_chat_search.clear();
                     self.new_group = None;
                 }
+                if matches!(dialog, Dialog::SendContact(_)) {
+                    self.send_contact_search.clear();
+                    self.send_contact_picked = None;
+                }
                 if let Dialog::AddGroupMembers(chat) = &dialog {
                     let Some(existing) = self
                         .chat(chat)
@@ -11906,6 +12093,7 @@ impl App {
                     None
                 };
                 self.invite = None;
+                self.send_contact_picked = None;
                 self.forward_search.clear();
                 self.forward_recipients.clear();
                 self.forward_reviewing = false;
@@ -12161,6 +12349,7 @@ impl App {
                 self.focus_settings_search = true;
             }
             Action::SearchSettings(text) => self.settings_search = text,
+            Action::SelectSettingsSection(section) => self.settings_section = section,
             Action::FocusComposer => {
                 self.focus_search = false;
                 self.focus_composer = true;
@@ -12346,6 +12535,7 @@ impl App {
                 self.chat_search = query;
                 self.request_chat_search();
             }
+            Action::MoreChatHits => self.request_more_chat_hits(),
             Action::SetChatSearchDay(day) => {
                 self.chat_search_day = day;
                 self.chat_search_calendar = false;
@@ -13308,6 +13498,7 @@ impl App {
                         account.backend.send(Command::Resumed);
                     }
                 }
+                _ => {}
             }
         }
     }
@@ -14585,7 +14776,7 @@ impl App {
         if regained_focus
             && ctx
                 .memory(|memory| memory.focused())
-                .is_none_or(|id| id == egui::Id::new(crate::ui::lock::PASSWORD_ID))
+                .is_none_or(|id| id == egui::Id::unique(crate::ui::lock::PASSWORD_ID))
         {
             self.refocus_composer(ctx);
         }
@@ -14667,7 +14858,7 @@ impl App {
             .iter()
             .map(|&(from, to)| (byte(from), byte(to)))
             .collect();
-        let id = egui::Id::new("composer-text");
+        let id = egui::Id::unique("composer-text");
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let original = egui::text::CCursorRange::two(
             egui::text::CCursor::new(start),
@@ -14700,7 +14891,7 @@ impl App {
 
     /// Inserts text at the composer cursor or end.
     fn insert_in_composer(&mut self, ctx: &egui::Context, text: &str) {
-        let id = egui::Id::new("composer-text");
+        let id = egui::Id::unique("composer-text");
         let at = egui::TextEdit::load_state(ctx, id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0)
@@ -14722,7 +14913,7 @@ impl App {
     /// Keep the fixed editor id for focus/cursor handling, but discard undo
     /// snapshots before keyboard input reaches a different composer owner.
     pub(crate) fn prepare_composer_undo(&self, ctx: &egui::Context) {
-        let id = egui::Id::new("composer-text");
+        let id = egui::Id::unique("composer-text");
         let owner_id = id.with("undo-owner");
         let owner = (
             self.account().id.clone(),
@@ -14743,7 +14934,7 @@ impl App {
     }
 
     fn set_composer_cursor(&self, ctx: &egui::Context, at: usize) {
-        let id = egui::Id::new("composer-text");
+        let id = egui::Id::unique("composer-text");
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         state
             .cursor
@@ -14786,7 +14977,9 @@ impl App {
         }
         // Tests inject fixtures and must never read the system clipboard.
         let text = if cfg!(test) {
-            ctx.data_mut(|data| data.remove_temp::<String>(egui::Id::new("fixture-clipboard-text")))
+            ctx.data_mut(|data| {
+                data.remove_temp::<String>(egui::Id::unique("fixture-clipboard-text"))
+            })
         } else {
             clipboard_text()
         };
@@ -14823,7 +15016,7 @@ impl App {
         });
         self.dropping = hovering && self.open_chat.is_some();
         let frame = ctx.cumulative_frame_nr();
-        let drop_id = egui::Id::new("dropped-files-input-frame");
+        let drop_id = egui::Id::unique("dropped-files-input-frame");
         let already_staged = ctx.data(|data| data.get_temp::<u64>(drop_id) == Some(frame));
         if !dropped.is_empty() && !already_staged {
             ctx.data_mut(|data| data.insert_temp(drop_id, frame));
@@ -14844,7 +15037,7 @@ impl App {
                 clipboard_contents(
                     || {
                         ctx.data_mut(|data| {
-                            data.remove_temp::<Vec<PathBuf>>(egui::Id::new(
+                            data.remove_temp::<Vec<PathBuf>>(egui::Id::unique(
                                 "fixture-clipboard-files",
                             ))
                         })
@@ -14852,7 +15045,7 @@ impl App {
                     },
                     || {
                         ctx.data_mut(|data| {
-                            data.remove_temp::<(usize, usize, Vec<u8>)>(egui::Id::new(
+                            data.remove_temp::<(usize, usize, Vec<u8>)>(egui::Id::unique(
                                 "fixture-clipboard-image",
                             ))
                         })
@@ -14895,7 +15088,7 @@ impl App {
         }
         if !self.pending.is_empty() {
             self.focus_composer = true;
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
         }
     }
 
@@ -14906,7 +15099,7 @@ impl App {
         read_clipboard: impl FnOnce() -> Option<ClipboardPaste>,
     ) {
         let frame = ctx.cumulative_frame_nr();
-        let frame_id = egui::Id::new("clipboard-input-frame");
+        let frame_id = egui::Id::unique("clipboard-input-frame");
         if let Some((last, staged)) = ctx.data(|data| data.get_temp::<(u64, bool)>(frame_id))
             && last == frame
         {
@@ -14925,10 +15118,10 @@ impl App {
         // Other text fields still own their clipboard input.
         let editing_text = ctx.text_edit_focused();
         let composing = ctx.memory(|memory| {
-            memory.has_focus(egui::Id::new("composer-text"))
+            memory.has_focus(egui::Id::unique("composer-text"))
                 || (!editing_text
-                    && !memory.has_focus(egui::Id::new("search"))
-                    && !memory.has_focus(egui::Id::new("chat-search")))
+                    && !memory.has_focus(egui::Id::unique("search"))
+                    && !memory.has_focus(egui::Id::unique("chat-search")))
         });
         if requested
             && composing
@@ -14993,6 +15186,7 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.call_tones.set(None);
+        self.keep_awake.set(None);
         self.save_state();
         self.flush_open_draft();
         self.recording = None;
@@ -16121,7 +16315,7 @@ mod tests {
         time: f64,
         events: Vec<egui::Event>,
     ) {
-        let id = egui::Id::new("composer-text");
+        let id = egui::Id::unique("composer-text");
         ctx.memory_mut(|memory| memory.request_focus(id));
         if time == 0.0 {
             app.attach(ctx);
@@ -16519,7 +16713,7 @@ mod tests {
             app.composer = text.into();
             let ctx = egui::Context::default();
             app.format_composer(&ctx, format, start, end);
-            let range = egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text"))
+            let range = egui::TextEdit::load_state(&ctx, egui::Id::unique("composer-text"))
                 .and_then(|state| state.cursor.char_range())
                 .map(|range| {
                     let sorted = range.as_sorted_char_range();
@@ -16569,7 +16763,8 @@ mod tests {
             app.format_composer(&ctx, format, 3, 9);
             let marker = format.marker();
             assert_eq!(app.composer, format!("Hi {marker}👋 café{marker}!"));
-            let state = egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text")).unwrap();
+            let state =
+                egui::TextEdit::load_state(&ctx, egui::Id::unique("composer-text")).unwrap();
             let range = state.cursor.char_range().unwrap();
             assert_eq!(
                 range.as_sorted_char_range().start.0..range.as_sorted_char_range().end.0,
@@ -16585,16 +16780,17 @@ mod tests {
             assert_eq!(app.composer, unchanged);
             // A different format after Undo starts a new edit, not a redo branch.
             let mut state =
-                egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text")).unwrap();
+                egui::TextEdit::load_state(&ctx, egui::Id::unique("composer-text")).unwrap();
             let range = state.cursor.char_range().unwrap();
             let mut undo = state.undoer();
             let before = undo.undo(&(range, app.composer.clone())).unwrap().clone();
             app.composer = before.1;
             state.cursor.set_char_range(Some(before.0));
             state.set_undoer(undo);
-            egui::TextEdit::store_state(&ctx, egui::Id::new("composer-text"), state);
+            egui::TextEdit::store_state(&ctx, egui::Id::unique("composer-text"), state);
             app.format_composer(&ctx, ComposerFormat::Italic, 3, 9);
-            let state = egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text")).unwrap();
+            let state =
+                egui::TextEdit::load_state(&ctx, egui::Id::unique("composer-text")).unwrap();
             assert!(
                 !state
                     .undoer()
@@ -16622,9 +16818,8 @@ mod tests {
                 stepped,
             )
         };
-        let predicted = Duration::from_secs_f32(1.0 / 60.0);
-        assert_eq!(run(false), (Duration::from_millis(40) - predicted, false));
-        assert_eq!(run(true), (crate::motion::STEP - predicted, true));
+        assert_eq!(run(false), (Duration::from_millis(40), false));
+        assert_eq!(run(true), (crate::motion::STEP, true));
     }
 
     #[test]
@@ -17098,7 +17293,10 @@ mod tests {
             },
             true,
         );
-        assert_eq!(app.pending[0].preview.as_ref().unwrap().size, [1024, 1]);
+        assert_eq!(
+            app.pending[0].preview.as_ref().unwrap().resolution(),
+            [1024, 1]
+        );
         app.apply_backend_event(
             Event::PictureEdited {
                 target,
@@ -19023,6 +19221,7 @@ mod tests {
                     delta,
                     modifiers: egui::Modifiers::NONE,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 }]
             };
             let mut output = ctx.run_ui(
@@ -19442,7 +19641,11 @@ mod tests {
         assert_eq!(super::tray_colour(Some(true)), IconColour::Original);
         assert_eq!(super::tray_colour(Some(false)), IconColour::Original);
         assert_eq!(super::tray_colour(None), IconColour::Original);
-        assert!(super::tray_config(false).template_icon.is_none());
+        assert!(
+            super::tray_config(false, crate::gb::AppIconStyle::default())
+                .template_icon
+                .is_none()
+        );
     }
 
     #[test]
@@ -19867,7 +20070,7 @@ mod tests {
                 });
                 ui.add(
                     egui::TextEdit::singleline(&mut app.composer)
-                        .id(egui::Id::new("composer-text")),
+                        .id(egui::Id::unique("composer-text")),
                 );
                 app.apply_actions(ui.ctx());
             },
@@ -19883,7 +20086,7 @@ mod tests {
             .push(Chat::new("fixture".into(), "Fixture".into()));
         app.composer = "caption".into();
         let ctx = egui::Context::default();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
         clipboard_frame(&mut app, &ctx, vec![], false);
         (app, ctx)
     }
@@ -20359,10 +20562,10 @@ mod tests {
     #[test]
     fn screenshot_paste_takes_focus_back_from_a_message() {
         let (mut app, ctx) = clipboard_app();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("fixture-message")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("fixture-message")));
         clipboard_frame(&mut app, &ctx, vec![paste_release()], true);
         assert_eq!(app.pending.len(), 1);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -20469,7 +20672,7 @@ mod tests {
         let file = directory.path().join("fixture report.pdf");
         std::fs::write(&file, b"%PDF-fixture").unwrap();
         let (mut app, ctx) = clipboard_app();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("fixture-chat-row")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("fixture-chat-row")));
         let up = egui::Event::ModifiersChanged(egui::Modifiers::NONE);
         let down = egui::Event::ModifiersChanged(egui::Modifiers::COMMAND);
         let mut reads = 0;
@@ -20548,12 +20751,12 @@ mod tests {
     fn clipboard_fallback_leaves_overlay_and_recording_focus_alone() {
         for state in ["reaction", "popup", "recording"] {
             let (mut app, ctx) = clipboard_app();
-            let control = egui::Id::new("fixture-active-control");
+            let control = egui::Id::unique("fixture-active-control");
             match state {
                 "reaction" => {
                     app.reaction_target = Some(("fixture".into(), "fixture-message".into()))
                 }
-                "popup" => egui::Popup::open_id(&ctx, egui::Id::new("fixture-menu")),
+                "popup" => egui::Popup::open_id(&ctx, egui::Id::unique("fixture-menu")),
                 "recording" => app.recording = Some(crate::audio::Recorder::rehearsal()),
                 _ => unreachable!(),
             }
@@ -20591,7 +20794,9 @@ mod tests {
         for state in ["search", "dialog", "settings", "read-only", "closed"] {
             let (mut app, ctx) = clipboard_app();
             match state {
-                "search" => ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("search"))),
+                "search" => {
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("search")))
+                }
                 "dialog" => app.dialog = Some(Dialog::NewContact),
                 "settings" => app.page = Page::Settings,
                 "read-only" => app.chats[0].read_only = true,
@@ -21307,7 +21512,7 @@ mod tests {
             "fixture@s.whatsapp.net".into(),
             "m1".into(),
         ));
-        let control = egui::Id::new("fixture-video-control");
+        let control = egui::Id::unique("fixture-video-control");
         ctx.memory_mut(|memory| memory.request_focus(control));
         let mut reads = 0;
         let mut output = ctx.run_ui(
@@ -22649,7 +22854,7 @@ mod tests {
         ));
         for lockable in [false, true] {
             assert_eq!(
-                super::tray_config(lockable).menu,
+                super::tray_config(lockable, crate::gb::AppIconStyle::default()).menu,
                 [
                     fastframe_tray::MenuItem::action(super::TRAY_SHOW, "Show or hide ZapFast"),
                     fastframe_tray::MenuItem::action(super::TRAY_LOCK, "Lock ZapFast")
@@ -26031,7 +26236,7 @@ mod tests {
         assert!(strip.bottom() <= pill.top(), "{strip:?} above {pill:?}");
         assert!(strip.height() >= 64.0, "room for the thumbnail: {strip:?}");
         let close = ctx
-            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("link-preview-dismiss")))
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("link-preview-dismiss")))
             .unwrap();
         let at = close.center();
         composer_undo_boundary_frame(
@@ -27826,6 +28031,7 @@ mod tests {
                 until,
                 messages: ids.iter().map(|id| message(chat, id, 1)).collect(),
                 truncated: false,
+                limit: crate::model::CHAT_SEARCH_PAGE,
             };
         // The answer to the query already replaced arrives too late.
         events.send(hits("eng", None, None, &["old"])).unwrap();
@@ -27860,6 +28066,55 @@ mod tests {
         assert!(app.chat_search_hits.is_empty());
         assert!(!app.chat_search_pending);
         assert_eq!(app.chat_search_range(), (None, None));
+    }
+
+    #[test]
+    fn older_chat_search_pages_keep_the_selection_and_ignore_stale_answers() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let chat = "1@s.whatsapp.net";
+        app.open_chat = Some(chat.into());
+        app.apply(Action::OpenChatSearch, &ctx);
+        app.apply(Action::ChatSearch("engine".into()), &ctx);
+        let page = crate::model::CHAT_SEARCH_PAGE;
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                matches!(command, Command::SearchChatMessages { limit, .. } if limit == page)
+            })
+        );
+        let hits = |limit, ids: &[&str], truncated| Event::ChatHits {
+            chat: chat.into(),
+            query: "engine".into(),
+            from: None,
+            until: None,
+            limit,
+            messages: ids.iter().map(|id| message(chat, id, 1)).collect(),
+            truncated,
+        };
+        events.send(hits(page, &["new", "old"], true)).unwrap();
+        app.handle_events();
+        app.chat_search_selected = Some(1);
+        app.apply(Action::MoreChatHits, &ctx);
+        assert!(app.chat_search_pending);
+        assert_eq!(app.chat_search_hits.len(), 2, "old rows stay while loading");
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                matches!(command, Command::SearchChatMessages { limit, .. } if limit == page * 2)
+            })
+        );
+        events.send(hits(page, &["stale"], false)).unwrap();
+        app.handle_events();
+        assert_eq!(app.chat_search_hits[1].id, "old");
+        events
+            .send(hits(page * 2, &["new", "old", "older"], false))
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.chat_search_selected, Some(1));
+        assert_eq!(app.chat_search_hits[2].id, "older");
+        assert!(!app.chat_search_pending);
+        assert!(!app.chat_search_truncated);
     }
 
     #[test]
@@ -28778,6 +29033,109 @@ mod tests {
             Some(std::path::Path::new("photo.jpg"))
         );
         assert!(media_requests(&mut commands).is_empty(), "no query for it");
+    }
+
+    #[test]
+    fn contact_picker_keeps_its_recipient_when_another_chat_opens() {
+        let mut app = app();
+        let (backend, mut commands, _events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let recipient = "15550000003@s.whatsapp.net";
+        let contact = "15550000001@s.whatsapp.net";
+        app.chats = vec![
+            Chat::new(recipient.into(), "Recipient".into()),
+            Chat::new(contact.into(), "Contact".into()),
+        ];
+        app.open_chat(recipient.into());
+        app.apply(
+            Action::ShowDialog(Dialog::SendContact(recipient.into())),
+            &ctx,
+        );
+        app.apply(Action::PickContact(contact.into()), &ctx);
+        app.open_chat(contact.into());
+        assert_eq!(app.dialog, Some(Dialog::SendContact(recipient.into())));
+        let account = app.account().id.clone();
+        app.apply(
+            Action::SendContact {
+                account,
+                chat: recipient.into(),
+                contact: contact.into(),
+                name: "Contact".into(),
+            },
+            &ctx,
+        );
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::SendContact { chat, .. } => Some(chat),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [recipient]);
+        app.apply(Action::BackToContacts, &ctx);
+        assert_eq!(app.dialog, None);
+    }
+
+    #[test]
+    fn contact_card_uses_the_account_that_opened_its_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut other_commands) = two_accounts(directory.path());
+        let (backend, mut original_commands) = Backend::recording();
+        app.backend = backend;
+        let account = app.account().id.clone();
+        app.switch_account(&AccountId::parse("2").unwrap());
+        app.apply(
+            Action::SendContact {
+                account,
+                chat: "15550000003@s.whatsapp.net".into(),
+                contact: "15550000001@s.whatsapp.net".into(),
+                name: "Contact".into(),
+            },
+            &egui::Context::default(),
+        );
+        let count = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter(|command| matches!(command, Command::SendContact { .. }))
+                .count()
+        };
+        assert_eq!(
+            (count(&mut original_commands), count(&mut other_commands)),
+            (1, 0)
+        );
+    }
+
+    #[test]
+    fn contact_picker_offers_saved_and_unlocked_people_only() {
+        let mut app = app();
+        app.contacts.clear();
+        app.chats.clear();
+        let saved = "15550000001@s.whatsapp.net";
+        let locked_unsaved = "15550000002@s.whatsapp.net";
+        let unlocked = "15550000003@s.whatsapp.net";
+        app.contacts.insert(
+            saved.into(),
+            Contact {
+                id: saved.into(),
+                full_name: Some("Saved".into()),
+                ..Default::default()
+            },
+        );
+        for id in [saved, locked_unsaved] {
+            let mut chat = Chat::new(id.into(), "Locked".into());
+            chat.locked = true;
+            app.chats.push(chat);
+        }
+        app.chats
+            .push(Chat::new(unlocked.into(), "Unlocked".into()));
+        let offered = crate::ui::dialogs::shareable_contacts(&app, "");
+        assert_eq!(offered.len(), 2);
+        assert!(offered.contains(&saved.to_owned()));
+        assert!(offered.contains(&unlocked.to_owned()));
+        assert!(!offered.contains(&locked_unsaved.to_owned()));
+        assert!(
+            crate::ui::dialogs::shareable_contacts(&app, "+1 (555) 000-0001")
+                .contains(&saved.to_owned())
+        );
     }
 
     #[test]
@@ -30153,7 +30511,7 @@ mod tests {
         assert_eq!(count(&|ui| drop(ui.label("plain 😀"))), 1, "a label");
         assert_eq!(
             count(&|ui| {
-                egui::Area::new(egui::Id::new("tip"))
+                egui::Area::new(egui::Id::unique("tip"))
                     .order(egui::Order::Tooltip)
                     .show(ui.ctx(), |ui| ui.label("tip 👍🏽"));
             }),
@@ -30190,7 +30548,7 @@ mod tests {
         assert!(!app.focus_composer);
 
         app.search.clear();
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("chat-search")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("chat-search")));
         app.dialog = Some(Dialog::About);
         app.apply(Action::CloseDialog, &ctx);
         assert!(!app.focus_composer);

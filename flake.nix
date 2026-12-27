@@ -150,6 +150,9 @@
                 libx11
               ]
             );
+            # reqwest's platform verifier needs roots even when a test only
+            # constructs the updater client inside the isolated build sandbox.
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
             ZAPFAST_TEST_RTL_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
 
             # The vendored OpenSSL (through rusqlite's bundled SQLCipher) embeds
@@ -164,7 +167,8 @@
               pkgs.lib.optionalString isLinux ''
                 find $out/bin -type f -exec remove-references-to -t ${pkgs.stdenv.cc} {} +
                 wrapProgram $out/bin/zapfast \
-                  --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath runtimeLibs}
+                  --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath runtimeLibs} \
+                  --set-default SSL_CERT_FILE ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
               ''
               # Sign after the strip hook, which would invalidate the signature.
               # The entitlement allows microphone access for voice messages.

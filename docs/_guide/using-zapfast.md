@@ -301,11 +301,18 @@ instead. The files you select there go as documents with their own name and
 bytes, pictures included, and show as files in the review area until you send
 them.
 
-Videos go as playable video messages only when they are MP4. WhatsApp does
-not deliver a video message in another format, and ZapFast does not convert
-videos, so a QuickTime `.mov`, WebM, MKV, or AVI file goes as a document
-instead and arrives as the original file. Audio works the same way: MP3, M4A,
-AAC, AMR, and OGG go as audio messages, other formats as documents.
+WhatsApp receives playable video messages as MP4. In the default **Auto
+smart** mode, ZapFast converts other video formats such as `.mov`, WebM,
+MKV, and AVI when possible; very large videos or failed conversions go as
+documents in their original format. **Compress to fit** always tries to
+convert a video that needs it, while **Send large as document** keeps it as a
+file. Audio formats MP3, M4A, AAC, AMR, and OGG go as audio messages; other
+formats go as documents. For MP4 video messages, ZapFast prepares the file
+index before upload so the recipient's phone can start playback without
+downloading the whole file first.
+
+Choose **Send contact** from the **+** menu beside the composer to pick a
+contact and share its WhatsApp contact card in the open chat.
 
 Staged attachments stay with their chat, along with their caption and reply,
 when you switch chats or accounts, and come back when you return. Unlike text
@@ -584,6 +591,8 @@ Escape does the same, and leaves full screen first. Only hanging up ends a
 call; closing the window to the tray keeps it running. A call you hang up or
 decline leaves the screen at once; one the other side ends, declines, or
 misses, or one that could not connect, says so for a second and a half.
+While a call is active, ZapFast keeps the computer awake so sleep does not
+interrupt it. Normal sleep behavior returns when the call ends.
 
 In a video call the other side's picture fits above the bottom bar.
 Your mirrored preview starts in the top corner and can be dragged anywhere
@@ -844,7 +853,9 @@ Messages older than the archiving, duplicate deliveries, and history replay
 leave archived chats in place.
 
 The search icon in a chat's header (`Ctrl+F`) opens a pane listing that
-chat's matches, newest first. Its calendar narrows them to one day.
+chat's matches, newest first. Older matches load as you scroll through the
+results, so long histories are searchable beyond the first page. Its calendar
+narrows them to one day.
 
 Click the chat header, or choose **Info** in its menu, to open the info panel
 beside the chat. It shows the picture, the number or the members, and the
@@ -883,6 +894,8 @@ the link only while the details are open, never on disk.
 **Media, links and docs** in the panel lists the photos and videos, the
 documents, and the links shared in the chat, newest first: click a photo or a
 document to go to its message, or a link to open it in the browser.
+The lists use the local archive's media and link index, so opening them in a
+large chat does not require scanning every message again.
 The square thumbnails here and along the media viewer's bottom edge show a
 centered crop without stretching the picture; opening it shows the full image.
 Press Escape to go back to the overview, and again to close the panel. Drag its

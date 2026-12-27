@@ -112,6 +112,9 @@ All extra controls live under the GB sections in Settings and in chat/message co
 - Bubble corner radius slider, message font scale multiplier, and monospace message toggle
 - Per-chat custom wallpaper overrides (color or local image)
 - Custom ZapFast Plus icon (black circular background, red message outline, red `+` mark) and updated About branding crediting **Lucas Apolinário** alongside **Carmine Paolino**
+- Selectable app icon with previews in **GB → Interface & organization**: ZapFast Plus, WhatsApp Desktop, or WhatsApp Plus; the selected icon updates the window, tray, and installed launcher on supported packages
+- Chat search loads older matches as you scroll; shared media, documents, and links open from a local index
+- Contact cards can be sent from the chat composer’s **+** menu; calls keep the computer awake until they end
 - Full localization across 12 languages including complete Brazilian Portuguese (`pt-BR`) translations for all ZapFast Plus modules
 
 ## Community
@@ -151,7 +154,7 @@ cargo run --features demo -- --demo
 - **[Lucas Apolinário](https://github.com/lucasapolinarioo)**: ZapFast Plus maintainer
 <!-- FORK-CONTRIBUTORS:START -->
 - **[9M2PJU](https://github.com/9M2PJU)**: Arch Linux AUR packaging (`zapfast-plus`, `zapfast-plus-bin`, `zapfast-plus-git`, [PR #1](https://github.com/lucasapolinarioo/zapfast-plus/pull/1))
-- **[roubilibo](https://github.com/roubilibo)**: [PR #4](https://github.com/lucasapolinarioo/zapfast-plus/pull/4), [PR #10](https://github.com/lucasapolinarioo/zapfast-plus/pull/10), [PR #31](https://github.com/lucasapolinarioo/zapfast-plus/pull/31), [PR #32](https://github.com/lucasapolinarioo/zapfast-plus/pull/32), [PR #33](https://github.com/lucasapolinarioo/zapfast-plus/pull/33), [PR #35](https://github.com/lucasapolinarioo/zapfast-plus/pull/35)
+- **[roubilibo](https://github.com/roubilibo)**: [PR #4](https://github.com/lucasapolinarioo/zapfast-plus/pull/4), [PR #10](https://github.com/lucasapolinarioo/zapfast-plus/pull/10), [PR #31](https://github.com/lucasapolinarioo/zapfast-plus/pull/31), [PR #32](https://github.com/lucasapolinarioo/zapfast-plus/pull/32), [PR #33](https://github.com/lucasapolinarioo/zapfast-plus/pull/33), [PR #35](https://github.com/lucasapolinarioo/zapfast-plus/pull/35), [PR #39](https://github.com/lucasapolinarioo/zapfast-plus/pull/39), [PR #44](https://github.com/lucasapolinarioo/zapfast-plus/pull/44)
 - **[JF-C0des](https://github.com/JF-C0des)**: [PR #5](https://github.com/lucasapolinarioo/zapfast-plus/pull/5)
 - **[matheus-mr](https://github.com/matheus-mr)**: [PR #23](https://github.com/lucasapolinarioo/zapfast-plus/pull/23)
 - **[ireallywantthatname](https://github.com/ireallywantthatname)**: [PR #36](https://github.com/lucasapolinarioo/zapfast-plus/pull/36)

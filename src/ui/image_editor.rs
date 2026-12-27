@@ -47,13 +47,13 @@ enum Change {
 
 /// The cropper's layer.
 pub(crate) fn area_id() -> egui::Id {
-    egui::Id::new("picture-editor")
+    egui::Id::unique("picture-editor")
 }
 
 /// Where the cropper notes its "Keep this crop" button, which focus enters
 /// on when the keys or a screen reader opened it.
 pub(crate) fn keep_note_id() -> egui::Id {
-    egui::Id::new("picture-editor-keep")
+    egui::Id::unique("picture-editor-keep")
 }
 
 /// Draws the cropper over the whole window and records whatever its controls
@@ -105,7 +105,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     // turned into pixels before it is applied.
                     let moving = ui.interact(
                         crop_rect,
-                        ui.id().with("crop-inside"),
+                        ui.scope_id().with("crop-inside"),
                         // `Sense::DRAG` is not focusable: a drag needs the pointer,
                         // and a focusable area is a nameless Tab stop.
                         Sense::DRAG,
@@ -123,7 +123,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     for (edge, at) in handles(to_screen(edit.crop, picture, scale)) {
                         let grip = Rect::from_center_size(at, Vec2::splat(GRIP));
                         let response = ui
-                            .interact(grip, ui.id().with(("crop-edge", edge as u8)), Sense::DRAG)
+                            .interact(
+                                grip,
+                                ui.scope_id().with(("crop-edge", edge as u8)),
+                                Sense::DRAG,
+                            )
                             .on_hover_cursor(cursor(edge));
                         if response.dragged() {
                             let delta = response.drag_delta() / scale;
@@ -142,7 +146,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     shade_outside_only(ui, palette, picture, crop_rect);
                     let longest = wide.max(tall).max(1) as f32;
                     let brush_px = (edit.brush_size_frac * longest).max(4.0);
-                    let draw_id = ui.id().with("draw-canvas");
+                    let draw_id = ui.scope_id().with("draw-canvas");
                     let draw_resp = ui
                         .interact(picture, draw_id, Sense::DRAG)
                         .on_hover_cursor(egui::CursorIcon::Crosshair);
@@ -699,7 +703,7 @@ fn color_swatch(
     let size = Vec2::splat(24.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     if ui.is_rect_visible(rect) {
         let color = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);

@@ -26,7 +26,7 @@ const STRIP_PAD: f32 = 4.0;
 
 /// The viewer's `Modal`, the layer it is drawn on.
 pub(crate) fn modal_id() -> egui::Id {
-    egui::Id::new("image-preview")
+    egui::Id::unique("image-preview")
 }
 
 /// Draws the open viewer for this frame: the header, the stage with the
@@ -42,7 +42,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         // Nothing on screen: the strip centres on the current item again the
         // next time the viewer opens, whatever it was left on.
         ctx.data_mut(|data| {
-            data.remove::<(String, String, Option<usize>)>(egui::Id::new("viewer-strip-centred"))
+            data.remove::<(String, String, Option<usize>)>(egui::Id::unique("viewer-strip-centred"))
         });
         return;
     };
@@ -201,7 +201,7 @@ fn field_click(ui: &mut egui::Ui, stage: Rect, drawn: Rect, actions: &mut Vec<Ac
         if ui
             .interact(
                 panel,
-                egui::Id::new(("image-preview-field", index)),
+                egui::Id::unique(("image-preview-field", index)),
                 // Not a stop in the modal's Tab order.
                 Sense::CLICK,
             )
@@ -654,7 +654,7 @@ fn still(
                 let zoomed = display_size(texture.size, canvas, preview.is_fit(), preview.zoom());
                 (pointer, zoomed)
             });
-            let output = egui::ScrollArea::both()
+            let area = egui::ScrollArea::both()
                 .id_salt("image-preview-scroll")
                 .auto_shrink([false, false])
                 // egui drags only on touch screens by default.
@@ -663,89 +663,92 @@ fn still(
                     ..Default::default()
                 })
                 .on_hover_cursor(egui::CursorIcon::Grab)
-                .on_drag_cursor(egui::CursorIcon::Grabbing)
-                .show(ui, |ui| {
-                    ui.allocate_ui_with_layout(
-                        canvas.max(size),
-                        Layout::centered_and_justified(egui::Direction::TopDown),
-                        |ui| {
-                            let image_response =
-                                ui.add(image.fit_to_exact_size(size).sense(egui::Sense::click()));
-                            if !is_strict_view_once {
-                                let copy_label = crate::i18n::gettext(app.locale, "Copy image");
-                                let save_label = crate::i18n::gettext(app.locale, "Save as…");
-                                let open_label =
-                                    crate::i18n::gettext(app.locale, "Open in another app");
-                                let menu_width = crate::ui::widgets::menu_width(
-                                    ui,
-                                    &[&copy_label, &save_label, &open_label],
-                                    true,
-                                )
-                                .max(180.0);
-                                egui::Popup::context_menu(&image_response)
-                                    .width(menu_width)
-                                    .frame(crate::ui::widgets::menu_frame(&palette))
-                                    .show(|ui| {
-                                        if crate::ui::widgets::menu_item(
-                                            ui,
-                                            &palette,
-                                            Some(Icon::Copy),
-                                            &copy_label,
-                                        ) {
-                                            app.actions.push(Action::CopyImage(path.to_owned()));
-                                        }
-                                        if crate::ui::widgets::menu_item(
-                                            ui,
-                                            &palette,
-                                            Some(Icon::Download),
-                                            &save_label,
-                                        ) {
-                                            let name = path
-                                                .file_name()
-                                                .and_then(|name| name.to_str())
-                                                .unwrap_or("image.png")
-                                                .to_owned();
-                                            app.actions.push(Action::SaveAttachmentAs {
-                                                path: path.to_owned(),
-                                                name,
-                                            });
-                                        }
-                                        if crate::ui::widgets::menu_item(
-                                            ui,
-                                            &palette,
-                                            Some(Icon::ExternalLink),
-                                            &open_label,
-                                        ) {
-                                            app.actions.push(Action::OpenFile(path.to_owned()));
-                                        }
-                                    });
-                            }
-                            (
-                                ui.layout()
-                                    .align_size_within_rect(size, image_response.rect),
-                                image_response
-                                    .interact_pointer_pos()
-                                    .filter(|_| image_response.double_clicked()),
+                .on_drag_cursor(egui::CursorIcon::Grabbing);
+            let area = match crate::ui::widgets::take_scroll_offset(ui.ctx(), scroll_id) {
+                Some(anchored) => area.scroll_offset(anchored),
+                None => area,
+            };
+            let output = area.show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    canvas.max(size),
+                    Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        let image_response =
+                            ui.add(image.fit_to_exact_size(size).sense(egui::Sense::click()));
+                        if !is_strict_view_once {
+                            let copy_label = crate::i18n::gettext(app.locale, "Copy image");
+                            let save_label = crate::i18n::gettext(app.locale, "Save as…");
+                            let open_label =
+                                crate::i18n::gettext(app.locale, "Open in another app");
+                            let menu_width = crate::ui::widgets::menu_width(
+                                ui,
+                                &[&copy_label, &save_label, &open_label],
+                                true,
                             )
-                        },
-                    )
-                    .inner
-                });
+                            .max(180.0);
+                            egui::Popup::context_menu(&image_response)
+                                .width(menu_width)
+                                .frame(crate::ui::widgets::menu_frame(&palette))
+                                .show(|ui| {
+                                    if crate::ui::widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Copy),
+                                        &copy_label,
+                                    ) {
+                                        app.actions.push(Action::CopyImage(path.to_owned()));
+                                    }
+                                    if crate::ui::widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Download),
+                                        &save_label,
+                                    ) {
+                                        let name = path
+                                            .file_name()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or("image.png")
+                                            .to_owned();
+                                        app.actions.push(Action::SaveAttachmentAs {
+                                            path: path.to_owned(),
+                                            name,
+                                        });
+                                    }
+                                    if crate::ui::widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::ExternalLink),
+                                        &open_label,
+                                    ) {
+                                        app.actions.push(Action::OpenFile(path.to_owned()));
+                                    }
+                                });
+                        }
+                        (
+                            ui.layout()
+                                .align_size_within_rect(size, image_response.rect),
+                            image_response
+                                .interact_pointer_pos()
+                                .filter(|_| image_response.double_clicked()),
+                        )
+                    },
+                )
+                .inner
+            });
             let (picture, double_clicked) = output.inner;
             // Stored after the scroll area, which clamps its offset to this
             // frame's size; the next frame lays out the zoomed size with the
             // pointed-at pixel still under the pointer.
             if let Some((pointer, zoomed)) = zoom {
-                let mut scroll = output.state;
-                scroll.offset = crate::image_preview::anchored_offset(
+                let anchored = crate::image_preview::anchored_offset(
                     canvas,
                     size,
                     zoomed,
-                    output.state.offset,
+                    output.state.clamped_offset(),
                     pointer,
                     pointer,
                 );
-                scroll.store(ui.ctx(), scroll_id);
+                crate::ui::widgets::scroll_offset_later(ui.ctx(), scroll_id, anchored);
             }
             // A double click switches between fitting the window and the
             // original size. The original size opens with the clicked point in
@@ -753,16 +756,15 @@ fn still(
             // out the new size.
             if let Some(pos) = double_clicked {
                 if preview.is_fit() {
-                    let mut scroll = output.state;
-                    scroll.offset = crate::image_preview::anchored_offset(
+                    let anchored = crate::image_preview::anchored_offset(
                         canvas,
                         size,
                         texture.size,
-                        output.state.offset,
+                        output.state.clamped_offset(),
                         pos - stage.min,
                         canvas / 2.0,
                     );
-                    scroll.store(ui.ctx(), scroll_id);
+                    crate::ui::widgets::scroll_offset_later(ui.ctx(), scroll_id, anchored);
                     preview.actual_size();
                 } else {
                     preview.fit();
@@ -853,7 +855,7 @@ fn pending(
     let response = ui
         .interact(
             button,
-            egui::Id::new("viewer-pending-download"),
+            egui::Id::unique("viewer-pending-download"),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -867,7 +869,7 @@ fn pending(
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             crate::i18n::gettext(app.locale, "Download").as_ref(),
         )
@@ -904,7 +906,7 @@ fn video(
     let aspect = status
         .as_ref()
         .and_then(|status| status.frame.as_ref())
-        .map(|frame| frame.size())
+        .map(|frame| frame.resolution())
         .filter(|size| size[0] > 0 && size[1] > 0)
         .map_or_else(
             || vec2(16.0, 9.0),
@@ -937,7 +939,7 @@ fn video(
     // Clicking the frame plays or pauses, as in the bubble. A clip that is not
     // here yet is offered for download instead.
     let response = ui
-        .interact(media, egui::Id::new("viewer-video"), Sense::click())
+        .interact(media, egui::Id::unique("viewer-video"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let downloading = path.is_none()
         && matches!(
@@ -954,7 +956,7 @@ fn video(
         crate::i18n::gettext(app.locale, "Download")
     };
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.as_ref())
     });
     theme::reveal_focus(&response);
     if response.clicked() && !downloading {
@@ -1055,7 +1057,7 @@ fn strip_bar(
     // The key carries the chat as well as the message: ids are scoped to a
     // chat, so the same id in another chat is another item and has to be
     // centred on its own.
-    let centred = egui::Id::new("viewer-strip-centred");
+    let centred = egui::Id::unique("viewer-strip-centred");
     let last: Option<(String, String, Option<usize>)> =
         ui.ctx().data(|data| data.get_temp(centred));
     let key = (chat.to_owned(), current.0.to_owned(), current.1);
@@ -1113,7 +1115,7 @@ fn strip_bar(
                     let label = format!("{} {}", kind, index + 1);
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(
-                            egui::WidgetType::Button,
+                            egui::Role::Button,
                             ui.is_enabled(),
                             is_current(item),
                             &label,
@@ -1407,7 +1409,7 @@ fn thumb(
             }
         }
         (_, _, Some(texture)) => {
-            let fitted = fit_within(texture.size_vec2(), rect);
+            let fitted = fit_within(texture.resolution_vec2(), rect);
             egui::Image::from_texture(texture)
                 .corner_radius(6.0)
                 .paint_at(ui, fitted);
@@ -1575,12 +1577,12 @@ pub fn show_sticker(app: &mut App, ctx: &egui::Context) {
 
 /// The sticker view's `Modal`, the layer it is drawn on.
 pub(crate) fn sticker_modal_id() -> egui::Id {
-    egui::Id::new("sticker-preview")
+    egui::Id::unique("sticker-preview")
 }
 
 /// Where the sticker preview's favorite button was drawn, for tests.
 pub fn sticker_favorite_id() -> egui::Id {
-    egui::Id::new("sticker-preview-favorite")
+    egui::Id::unique("sticker-preview-favorite")
 }
 
 /// Side of the square a sticker is shown in, shrunk only when the window
@@ -1601,7 +1603,7 @@ fn paint_sticker(
             crate::animation::Frame::Ready(texture) => {
                 ui.painter().image(
                     texture.id(),
-                    fit_within(texture.size_vec2(), rect),
+                    fit_within(texture.resolution_vec2(), rect),
                     full,
                     egui::Color32::WHITE,
                 );

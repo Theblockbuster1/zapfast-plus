@@ -247,7 +247,7 @@ fn next_stop(counter: &mut u16, make: fn(u16) -> Stop) -> Stop {
 
 /// Stable id of a community's own row in the list, for tests.
 pub fn community_row_id(id: &str) -> egui::Id {
-    egui::Id::new(("community-row", id))
+    egui::Id::unique(("community-row", id))
 }
 
 /// What a list row leads with: a picture, or the Announcements bell.
@@ -289,7 +289,7 @@ fn entry_row(app: &mut App, ui: &mut egui::Ui, entry: Entry<'_>) -> egui::Respon
     };
     response.widget_info(|| {
         egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             entry.selected,
             spoken.as_str(),
@@ -467,7 +467,7 @@ fn community_rows(
         let view = ui
             .interact(
                 rect,
-                egui::Id::new(("community-view-all", &community.id)),
+                egui::Id::unique(("community-view-all", &community.id)),
                 Sense::click(),
             )
             .tab_stop(next_stop(stop_index, Stop::CommunityList))
@@ -476,7 +476,7 @@ fn community_rows(
         let label = format!("{} ({visible_count})", gettext(locale, "View all"));
         view.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 ui.is_enabled(),
                 format!("{label} · {}", community.name),
             )
@@ -560,7 +560,9 @@ fn subgroup_row(
         Entry {
             // The same group is listed under its community and in the overview:
             // each place gives its row an id of its own.
-            id: ui.id().with(("community-subgroup", &community.id, &sg.id)),
+            id: ui
+                .scope_id()
+                .with(("community-subgroup", &community.id, &sg.id)),
             lead: if is_announcements {
                 Lead::Announcements
             } else {
@@ -594,12 +596,12 @@ fn subgroup_row(
 
 /// Where the overview's header was last laid out, for layout tests.
 pub(crate) fn header_rect_id() -> egui::Id {
-    egui::Id::new("community-header")
+    egui::Id::unique("community-header")
 }
 
 /// Where the overview's contents were last laid out, inside its margins.
 pub(crate) fn body_rect_id() -> egui::Id {
-    egui::Id::new("community-body")
+    egui::Id::unique("community-body")
 }
 
 /// The room around the overview's contents, the same on every side.
@@ -889,11 +891,7 @@ fn unjoined_subgroup_row(
     let button = theme::pill_button(&mut child, &palette, label.as_ref(), !joining).tab_stop(stop);
     theme::reveal_focus(&button);
     button.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            !joining,
-            format!("{label} {}", sg.name),
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, !joining, format!("{label} {}", sg.name))
     });
     if !joining && button.clicked() {
         app.actions.push(Action::JoinCommunitySubgroup {
@@ -1001,7 +999,7 @@ pub fn switcher_popup(
                 };
                 resp.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         ui.is_enabled(),
                         is_active,
                         &title_text,

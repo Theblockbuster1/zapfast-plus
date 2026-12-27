@@ -96,7 +96,7 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
         // The copy declined the verb, or ignored it as copies from before
         // `fastframe-instance` ignore what they do not know: it holds the
         // slot either way, so it is at most brought forward.
-        fastframe_instance::Claim::Unanswered | fastframe_instance::Claim::Declined => {
+        _ => {
             return fall_back(verb, || matches!(send(dir, "show"), Sent::Taken));
         }
     };

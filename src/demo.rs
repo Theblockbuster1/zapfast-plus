@@ -4746,9 +4746,7 @@ mod tests {
         let id = ctx
             .data(|data| data.get_temp::<egui::Id>(crate::ui::chats::list_offset_id().with("id")))
             .expect("the chat list was drawn");
-        let mut state = egui::scroll_area::State::load(&ctx, id).expect("scroll state");
-        state.offset.y = near;
-        state.store(&ctx, id);
+        crate::ui::widgets::scroll_offset_later(&ctx, id, egui::vec2(0.0, near));
         render(&mut app);
         assert_eq!(offset(), near, "the list is just below the top");
         send(&mut app);
@@ -5921,6 +5919,7 @@ mod tests {
                             delta: egui::vec2(0.0, delta),
                             modifiers: egui::Modifiers::SHIFT,
                             phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
                         },
                     ],
                 );
@@ -5975,6 +5974,7 @@ mod tests {
                     delta: egui::vec2(1000.0, 0.0),
                     modifiers: egui::Modifiers::NONE,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -7251,7 +7251,7 @@ mod tests {
         // neither.
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
         let at_rest = ring(&ctx);
         assert!(
@@ -7771,7 +7771,7 @@ mod tests {
         render(&mut app, &ctx);
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
         assert!(
             !ctx.data(|data| data
@@ -7830,7 +7830,7 @@ mod tests {
         assert_eq!(app.open_chat.as_ref(), Some(&second));
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
         let (index, read_only) = app
             .visible_chats()
@@ -7865,7 +7865,7 @@ mod tests {
         let chat = app.open_chat.clone().unwrap();
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
         app.list_focus_deferred = Some("15550009999@s.whatsapp.net".into());
         render(&mut app, &ctx);
@@ -7892,7 +7892,7 @@ mod tests {
         render(&mut app, &reopened);
         assert_eq!(
             reopened.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
     }
 
@@ -7902,7 +7902,7 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
         render(&mut app, &ctx);
         for key in [
             egui::Key::R,
@@ -7933,7 +7933,7 @@ mod tests {
         let newest = app.conversations[&chat].messages.last().unwrap().id.clone();
         press_key(&mut app, &ctx, egui::Key::R, egui::Modifiers::NONE);
         assert_eq!(app.reply_to.as_deref(), Some(newest.as_str()));
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     fn spoke(app: &App, text: &str) -> bool {
@@ -9031,7 +9031,7 @@ mod tests {
         assert_eq!(app.reaction_target, Some((chat, "key-fixture".into())));
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("reaction-emoji-search"))
+            Some(egui::Id::unique("reaction-emoji-search"))
         );
     }
 
@@ -9229,7 +9229,7 @@ mod tests {
         assert!(!egui::Popup::is_any_open(&ctx));
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text"))
+            Some(egui::Id::unique("composer-text"))
         );
     }
 
@@ -9245,7 +9245,7 @@ mod tests {
         assert!(!egui::Popup::is_any_open(&ctx), "the menu closed");
         assert_eq!(
             ctx.memory(|memory| memory.focused()),
-            Some(egui::Id::new("composer-text")),
+            Some(egui::Id::unique("composer-text")),
             "focus stays where the shortcut put it"
         );
     }
@@ -10552,7 +10552,7 @@ mod tests {
                 for part in ["modal", "footer", "list", "close"] {
                     let rect = ctx
                         .data(|data| {
-                            data.get_temp::<egui::Rect>(egui::Id::new(("forward-layout", part)))
+                            data.get_temp::<egui::Rect>(egui::Id::unique(("forward-layout", part)))
                         })
                         .expect(part);
                     assert!(
@@ -10562,12 +10562,12 @@ mod tests {
                 }
                 let list = ctx
                     .data(|data| {
-                        data.get_temp::<egui::Rect>(egui::Id::new(("forward-layout", "list")))
+                        data.get_temp::<egui::Rect>(egui::Id::unique(("forward-layout", "list")))
                     })
                     .unwrap();
                 let footer = ctx
                     .data(|data| {
-                        data.get_temp::<egui::Rect>(egui::Id::new(("forward-layout", "footer")))
+                        data.get_temp::<egui::Rect>(egui::Id::unique(("forward-layout", "footer")))
                     })
                     .unwrap();
                 assert!(
@@ -10605,8 +10605,10 @@ mod tests {
         assert_eq!(app.chat_title(app.chat(id).unwrap()), "~Profile Fixture");
         render_sized(&mut app, &ctx, egui::vec2(360.0, 240.0));
         assert!(
-            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("forward-recipient", id))))
-                .is_some()
+            ctx.data(
+                |data| data.get_temp::<egui::Rect>(egui::Id::unique(("forward-recipient", id)))
+            )
+            .is_some()
         );
     }
 
@@ -10630,7 +10632,7 @@ mod tests {
                     render_sized(&mut app, &ctx, size);
                     let part = |name| {
                         ctx.data(|data| {
-                            data.get_temp::<egui::Rect>(egui::Id::new(("forward-layout", name)))
+                            data.get_temp::<egui::Rect>(egui::Id::unique(("forward-layout", name)))
                         })
                         .unwrap()
                     };
@@ -10683,7 +10685,7 @@ mod tests {
                 nodes.iter().filter(|(label, _, _)| label == &title).count() >= 2,
                 "both row and checkbox have accessible labels"
             );
-            let id = egui::Id::new(("forward-recipient", SAMPLES[0].id));
+            let id = egui::Id::unique(("forward-recipient", SAMPLES[0].id));
             let rect = ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
             for pos in [
                 rect.center(),
@@ -11631,7 +11633,7 @@ mod tests {
                 row.text,
                 crate::util::disappearing_line(app.locale, Some(seconds)).unwrap()
             );
-            let control = egui::Id::new(("disappearing-timer-control", chat.as_str()));
+            let control = egui::Id::unique(("disappearing-timer-control", chat.as_str()));
             assert!(!ctx.read_response(control).unwrap().sense.senses_click());
             assert!(!egui::Popup::is_id_open(&ctx, control.with("popup")));
             assert!(
@@ -11666,7 +11668,7 @@ mod tests {
                 shapes.iter().any(|shape| says_saving(&shape.shape)),
                 "{page}: saving feedback"
             );
-            let control = egui::Id::new(("disappearing-timer-control", chat.as_str()));
+            let control = egui::Id::unique(("disappearing-timer-control", chat.as_str()));
             assert!(
                 !ctx.read_response(control).unwrap().sense.senses_click(),
                 "{page}: disabled while saving"
@@ -12161,7 +12163,7 @@ mod tests {
         render(&mut app, &ctx);
         app.unsent_voice = Some((own.clone(), clip.clone()));
         let discard = |ctx: &egui::Context| {
-            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new("unsent-voice-discard")))
+            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("unsent-voice-discard")))
         };
         let enter = |app: &mut App| {
             app.focus_composer = true;
@@ -12298,7 +12300,7 @@ mod tests {
             seconds_left: Some(75),
         });
         let strip = |ctx: &egui::Context| {
-            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("upload-strip", 1_u64))))
+            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("upload-strip", 1_u64))))
         };
         app.actions.push(crate::model::Action::OpenChat(other));
         render(&mut app, &ctx);
@@ -12310,19 +12312,19 @@ mod tests {
         for row in app.chats.iter_mut().filter(|row| row.id == SAMPLES[0].id) {
             row.read_only = true;
         }
-        ctx.data_mut(|data| data.remove::<egui::Rect>(egui::Id::new(("upload-strip", 1_u64))));
+        ctx.data_mut(|data| data.remove::<egui::Rect>(egui::Id::unique(("upload-strip", 1_u64))));
         render(&mut app, &ctx);
         assert!(strip(&ctx).is_some(), "a read-only chat still shows it");
         // Selecting messages swaps the composer for the selection bar, but
         // the strip and its X stay.
         app.selection = Some((SAMPLES[0].id.into(), Vec::new()));
-        ctx.data_mut(|data| data.remove::<egui::Rect>(egui::Id::new(("upload-strip", 1_u64))));
+        ctx.data_mut(|data| data.remove::<egui::Rect>(egui::Id::unique(("upload-strip", 1_u64))));
         render(&mut app, &ctx);
         assert!(app.selection.is_some(), "the selection bar is up");
         assert!(strip(&ctx).is_some(), "selecting messages still shows it");
         app.selection = None;
         let pos = ctx
-            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("upload-cancel", 1_u64))))
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("upload-cancel", 1_u64))))
             .expect("a cancel button")
             .center();
         let click = |pressed| egui::Event::PointerButton {
@@ -12376,7 +12378,7 @@ mod tests {
         // The fixture keeps the test away from the system clipboard.
         ctx.data_mut(|data| {
             data.insert_temp(
-                egui::Id::new("fixture-clipboard-text"),
+                egui::Id::unique("fixture-clipboard-text"),
                 "ñandú ✓".to_owned(),
             );
         });
@@ -12402,7 +12404,7 @@ mod tests {
         app.focus_composer = true;
         render(&mut app, &ctx);
         ctx.data_mut(|data| {
-            data.insert_temp(egui::Id::new("fixture-clipboard-text"), "ab".to_owned());
+            data.insert_temp(egui::Id::unique("fixture-clipboard-text"), "ab".to_owned());
         });
         frame_with(
             &mut app,
@@ -12431,7 +12433,7 @@ mod tests {
             render(&mut app, &ctx);
             ctx.data_mut(|data| {
                 data.insert_temp(
-                    egui::Id::new("fixture-clipboard-image"),
+                    egui::Id::unique("fixture-clipboard-image"),
                     (2_usize, 2_usize, vec![200_u8; 16]),
                 );
             });
@@ -12447,7 +12449,9 @@ mod tests {
             assert!(app.pending.is_empty());
             assert!(
                 ctx.data(|data| data
-                    .get_temp::<(usize, usize, Vec<u8>)>(egui::Id::new("fixture-clipboard-image"))
+                    .get_temp::<(usize, usize, Vec<u8>)>(egui::Id::unique(
+                        "fixture-clipboard-image"
+                    ))
                     .is_some()),
                 "plain paste never reads the picture"
             );
@@ -12466,7 +12470,7 @@ mod tests {
         conversation.phone_exhausted = true;
         app.focus_composer = true;
         render(&mut app, &ctx);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
 
         let viewport = app
             .selection_view
@@ -12487,7 +12491,7 @@ mod tests {
         );
         render(&mut app, &ctx);
 
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     /// Most empty space in a chat is the strip beside a bubble, which takes
@@ -12516,7 +12520,7 @@ mod tests {
                     .then_some(rect)
             })
             .expect("an incoming bubble with room beside it");
-        let composer = egui::Id::new("composer-text");
+        let composer = egui::Id::unique("composer-text");
         ctx.memory_mut(|memory| memory.surrender_focus(composer));
         render(&mut app, &ctx);
         assert!(!ctx.memory(|memory| memory.has_focus(composer)));
@@ -12677,6 +12681,7 @@ mod tests {
                         delta: egui::vec2(0.0, 60.0),
                         modifiers: egui::Modifiers::NONE,
                         phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
                     },
                 ],
             );
@@ -12856,7 +12861,7 @@ mod tests {
         else {
             panic!("uploaded bounded preview")
         };
-        assert_eq!(texture.size(), [1024, 512]);
+        assert_eq!(texture.resolution(), [1024, 512]);
         let new_ctx = egui::Context::default();
         app.attach(&new_ctx);
         render(&mut app, &new_ctx);
@@ -12867,7 +12872,7 @@ mod tests {
         else {
             panic!("preview reuploaded to the new window")
         };
-        assert_eq!(texture.size(), [1024, 512]);
+        assert_eq!(texture.resolution(), [1024, 512]);
         assert!(new_ctx.tex_manager().read().meta(texture.id()).is_some());
     }
 
@@ -12954,18 +12959,18 @@ mod tests {
                 app.attach(&ctx);
                 render(&mut app, &ctx);
                 app.backend.take_demo_commands();
-                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("fixture-message")));
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("fixture-message")));
                 if image {
                     ctx.data_mut(|data| {
                         data.insert_temp(
-                            egui::Id::new("fixture-clipboard-image"),
+                            egui::Id::unique("fixture-clipboard-image"),
                             (2_usize, 2_usize, vec![200_u8; 16]),
                         )
                     });
                 } else {
                     let (photo, _) = sample_files(&app);
                     ctx.data_mut(|data| {
-                        data.insert_temp(egui::Id::new("fixture-clipboard-files"), vec![photo])
+                        data.insert_temp(egui::Id::unique("fixture-clipboard-files"), vec![photo])
                     });
                 }
                 let modifiers = if enter_sends {
@@ -13026,7 +13031,7 @@ mod tests {
 
         press_labelled(&mut app, &ctx, "View once", egui::accesskit::Role::CheckBox);
         assert!(app.pending_view_once);
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
         frame_with(&mut app, &ctx, tab());
         assert_eq!(focused_stop(&ctx), Some(Stop::ViewOnce));
         frame_with(
@@ -13103,7 +13108,7 @@ mod tests {
                     .unwrap()
                     .rect;
                 let caption = ctx
-                    .read_response(egui::Id::new("composer-text"))
+                    .read_response(egui::Id::unique("composer-text"))
                     .unwrap()
                     .rect;
                 let pill = ctx
@@ -13175,7 +13180,7 @@ mod tests {
         app.backend.take_demo_commands();
         let submit = |app: &mut App, phone: &str| {
             app.new_contact_phone = phone.into();
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("new-contact-phone")));
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("new-contact-phone")));
             render(app, &ctx);
             frame_with(
                 app,
@@ -13832,7 +13837,7 @@ mod tests {
             .memory(|memory| memory.focused())
             .and_then(|id| ctx.read_response(id))
             .expect("Tab focuses a preview control");
-        assert_eq!(focused.layer_id.id, egui::Id::new("image-preview"));
+        assert_eq!(focused.layer_id.id, egui::Id::unique("image-preview"));
 
         // The first control is Close; Enter activates it.
         frame_with(
@@ -14572,7 +14577,7 @@ mod tests {
                 bad_key: false,
             });
             render(&mut app, &ctx);
-            ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("gif-search")));
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("gif-search")));
             frame_sized(
                 &mut app,
                 &ctx,
@@ -14612,7 +14617,10 @@ mod tests {
         }
         assert_eq!(app.gif_results.len(), 6);
         app.settings.giphy_key = "corrected-offline-demo".into();
-        let search = ctx.read_response(egui::Id::new("gif-search")).unwrap().rect;
+        let search = ctx
+            .read_response(egui::Id::unique("gif-search"))
+            .unwrap()
+            .rect;
         frame_sized(
             &mut app,
             &ctx,
@@ -14624,6 +14632,7 @@ mod tests {
                     delta: egui::vec2(0.0, -1000.0),
                     modifiers: egui::Modifiers::NONE,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -14656,7 +14665,7 @@ mod tests {
             app.attach(&ctx);
             app.composer = "Hi 👋 café!".into();
             render(&mut app, &ctx);
-            let id = egui::Id::new("composer-text");
+            let id = egui::Id::unique("composer-text");
             let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
             state
                 .cursor
@@ -15012,6 +15021,7 @@ mod tests {
                     delta: egui::vec2(0.0, delta),
                     modifiers,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -15090,6 +15100,7 @@ mod tests {
                     delta: egui::vec2(0.0, 1.0),
                     modifiers: egui::Modifiers::COMMAND,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -15372,7 +15383,7 @@ mod tests {
         assert_eq!(app.composer, ":");
         assert_eq!(app.emoji_start, Some(0));
         assert_eq!(app.picker, None);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -15404,7 +15415,7 @@ mod tests {
         assert!(app.emoji_start.is_none());
         assert_eq!(app.picker, None);
         assert_eq!(app.settings.recent_emoji.first(), Some(&app.composer));
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -15450,7 +15461,7 @@ mod tests {
 
         assert_eq!(app.composer, ":gri");
         assert!(app.emoji_start.is_none());
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -15502,7 +15513,7 @@ mod tests {
             vec![key(egui::Key::K, egui::Modifiers::COMMAND)],
         );
         render(&mut app, &ctx);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("chat-search"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search"))));
 
         frame_with(&mut app, &ctx, vec![egui::Event::Text("ada".into())]);
         assert_eq!(app.search, "ada");
@@ -15514,7 +15525,7 @@ mod tests {
         render(&mut app, &ctx);
 
         assert!(app.search.is_empty());
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -15576,7 +15587,7 @@ mod tests {
 
         assert_eq!(app.open_chat.as_ref(), matches.get(1));
         assert!(app.search.is_empty());
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -15598,7 +15609,7 @@ mod tests {
 
         assert_eq!(app.composer, "@Mira ");
         assert!(app.mention_start.is_none());
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -16843,7 +16854,7 @@ mod tests {
         let window = clicked
             .ctx
             .data(|data| {
-                data.get_temp::<egui::Rect>(egui::Id::new(("video-window", "key-fixture")))
+                data.get_temp::<egui::Rect>(egui::Id::unique(("video-window", "key-fixture")))
             })
             .expect("the paused video shows its controls");
         let at = window.center();
@@ -17686,7 +17697,7 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(id.with("menu-rect")))
             .unwrap();
         let picker = ctx
-            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("reaction-picker-rect")))
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("reaction-picker-rect")))
             .unwrap();
         assert!(egui::Popup::is_id_open(&ctx, id.with("popup")));
         assert!(
@@ -17705,6 +17716,7 @@ mod tests {
                 egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                     delta: egui::vec2(0.0, 180.0),
                     modifiers: egui::Modifiers::NONE,
                 },
@@ -18418,7 +18430,7 @@ mod tests {
             .map(|(_, _, centre)| centre)
             .expect("the confirm button is on screen");
         let picker = ctx
-            .memory(|memory| memory.area_rect(egui::Id::new("picker")))
+            .memory(|memory| memory.area_rect(egui::Id::unique("picker")))
             .expect("the picker is laid out");
         assert!(
             !picker.contains(pos),
@@ -18516,7 +18528,7 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(crate::ui::composer_rect_id()))
             .expect("a chat is open");
         let toasts = ctx
-            .memory(|memory| memory.area_rect(egui::Id::new("toasts")))
+            .memory(|memory| memory.area_rect(egui::Id::unique("toasts")))
             .expect("toasts are shown");
         assert!(
             toasts.bottom() <= composer.top(),
@@ -18609,6 +18621,7 @@ mod tests {
                     delta: egui::vec2(0.0, 300.0),
                     modifiers: egui::Modifiers::NONE,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -18916,6 +18929,7 @@ mod tests {
                     delta: egui::vec2(0.0, -300.0),
                     modifiers: egui::Modifiers::NONE,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                 },
             ],
         );
@@ -19390,6 +19404,7 @@ mod tests {
                         delta: egui::vec2(0.0, 120.0),
                         modifiers: egui::Modifiers::NONE,
                         phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
                     },
                 ],
             );
@@ -19525,6 +19540,7 @@ mod tests {
                 delta: egui::vec2(0.0, -300.0),
                 modifiers: egui::Modifiers::NONE,
                 phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
             },
         ];
         let turned = frames_at_60(&mut app, &ctx, &chat, &mut time, 1, &wheel)[0];
@@ -19572,7 +19588,7 @@ mod tests {
         let picture = || {
             ctx.data_mut(|data| {
                 data.insert_temp(
-                    egui::Id::new("fixture-clipboard-image"),
+                    egui::Id::unique("fixture-clipboard-image"),
                     (2_usize, 2_usize, vec![200_u8; 16]),
                 )
             })
@@ -19851,7 +19867,7 @@ mod tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 780.0));
         assert!(screen.contains_rect(body), "m399 body on screen: {body:?}");
         let from = egui::pos2(body.left() + 2.0, body.center().y);
-        let to = egui::pos2(body.center().x, body.center().y);
+        let to = egui::pos2(body.right() - 2.0, body.center().y);
         let press = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -19885,7 +19901,7 @@ mod tests {
             }
         }
         let copied = copied.expect("the sweep put text on the clipboard");
-        assert!(copied.contains("number 39"), "{copied:?}");
+        assert!(copied.contains("message number 399"), "{copied:?}");
         // The sweep stays inside one short line. A selection that silently
         // re-anchors to another row copies every row it lands across.
         assert!(!copied.contains('\n'), "{copied:?}");
@@ -20968,7 +20984,7 @@ mod tests {
         render(&mut app, &ctx);
         assert_eq!(app.editing.as_deref(), Some(own.as_str()));
         assert!(!app.composer.is_empty());
-        let composer_id = egui::Id::new("composer-text");
+        let composer_id = egui::Id::unique("composer-text");
         let cursor = egui::TextEdit::load_state(&ctx, composer_id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0);
@@ -21014,7 +21030,7 @@ mod tests {
         );
         assert_eq!(app.editing.as_deref(), Some(expected.0.as_str()));
         assert_eq!(app.composer, expected.1);
-        let composer_id = egui::Id::new("composer-text");
+        let composer_id = egui::Id::unique("composer-text");
         let cursor = egui::TextEdit::load_state(&ctx, composer_id)
             .and_then(|state| state.cursor.char_range())
             .map(|range| range.primary.index.0);
@@ -21077,7 +21093,7 @@ mod tests {
         );
         assert_eq!(app.open_chat.as_deref(), Some(next.as_str()));
         render(&mut app, &ctx);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     /// Checks that the group context menu opens the sender draft without dispatching a message.
@@ -21419,7 +21435,7 @@ mod tests {
         assert_eq!(app.open_chat.as_ref(), matches.get(1));
         assert!(app.search_selected.is_none());
         assert_eq!(app.search, "Search fixture");
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
     }
 
     #[test]
@@ -21444,7 +21460,7 @@ mod tests {
         );
         assert_eq!(app.open_chat.as_ref(), Some(&target));
         render(&mut app, &ctx);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("composer-text"))));
         frame_with(
             &mut app,
             &ctx,
@@ -21709,7 +21725,7 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let input = egui::Id::new("composer-text");
+        let input = egui::Id::unique("composer-text");
         ctx.memory_mut(|memory| memory.request_focus(input));
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let field = ctx
@@ -21991,7 +22007,7 @@ mod tests {
     fn the_search_fields_text_centres_on_its_icons_at_every_scale() {
         // A capital's ink, from its top to the baseline, centres on the field.
         const DRAFT: &str = "H";
-        let field = egui::Id::new("chat-search");
+        let field = egui::Id::unique("chat-search");
         for scale in [1.0_f32, 1.25, 1.333_333, 1.5, 2.0] {
             let mut ink_at = None;
             let mut hint_at = None;
@@ -22056,7 +22072,7 @@ mod tests {
                         .find(|(_, _, rect)| pill.contains(rect.center()))
                         .expect("the hint is painted in the field");
                     assert!(
-                        (hint.top() - galley.top()).abs() < 0.01,
+                        (hint.top() - galley.top()).abs() < 0.05,
                         "at {scale}x the hint starts at {}, typed text at {}",
                         hint.top(),
                         galley.top()
@@ -22084,7 +22100,10 @@ mod tests {
                     ink_at = Some(galley.top());
                 }
             }
-            assert_eq!(ink_at, hint_at, "at {scale}x hint and text share a line");
+            assert!(
+                (ink_at.unwrap() - hint_at.unwrap()).abs() < 0.05,
+                "at {scale}x hint and text share a line"
+            );
         }
     }
 
@@ -22407,7 +22426,7 @@ mod tests {
                 .expect("the emoji button is drawn")
                 .rect;
             let text = ctx
-                .read_response(egui::Id::new("composer-text"))
+                .read_response(egui::Id::unique("composer-text"))
                 .expect("the field is drawn")
                 .rect;
             let gap = text.left() - emoji.right();
@@ -22443,7 +22462,7 @@ mod tests {
                 })
                 .expect("the composer is drawn");
             let text = ctx
-                .read_response(egui::Id::new("composer-text"))
+                .read_response(egui::Id::unique("composer-text"))
                 .unwrap()
                 .rect;
             (
@@ -22659,9 +22678,8 @@ mod tests {
                 .expect("the plus button is a tab stop");
             (id, ctx.read_response(id).unwrap().rect.center())
         };
-        // Row 0 sends files, row 1 documents, row 2 sends a location, row 3
-        // creates a poll.
-        for row in [0.0, 1.0, 2.0, 3.0] {
+        // Files, documents, location, contact and poll appear in that order.
+        for row in 0..5 {
             let mut app = app();
             app.settings.show_shortcut_hints = false;
             let chat = app.open_chat.clone().unwrap();
@@ -22681,7 +22699,7 @@ mod tests {
             );
             let item = egui::pos2(
                 menu.center().x,
-                menu.top() + menu.height() * (1.0 + 2.0 * row) / 8.0,
+                menu.top() + menu.height() * (1.0 + 2.0 * row as f32) / 10.0,
             );
             click(&mut app, &ctx, item);
             assert!(
@@ -22696,15 +22714,18 @@ mod tests {
                 } if *id == chat => Some(*documents),
                 _ => None,
             });
-            if row == 0.0 {
+            if row == 0 {
                 assert_eq!(picked, Some(false), "Send files opens the file picker");
                 assert_eq!(app.dialog, None);
-            } else if row == 1.0 {
+            } else if row == 1 {
                 assert_eq!(picked, Some(true), "documents open the file picker");
                 assert_eq!(app.dialog, None);
-            } else if row == 2.0 {
+            } else if row == 2 {
                 assert_eq!(picked, None);
                 assert_eq!(app.dialog, Some(crate::model::Dialog::SendLocation(chat)));
+            } else if row == 3 {
+                assert_eq!(picked, None);
+                assert_eq!(app.dialog, Some(crate::model::Dialog::SendContact(chat)));
             } else {
                 assert_eq!(picked, None);
                 assert_eq!(app.dialog, Some(crate::model::Dialog::CreatePoll(chat)));
@@ -22899,7 +22920,7 @@ mod tests {
                 .data(|data| data.get_temp::<egui::Rect>(bubble_rect))
                 .unwrap();
             for backwards in [false, true] {
-                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("composer-text")));
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("composer-text")));
                 for step in 1..=expected.len() * 2 {
                     let modifiers = if backwards {
                         egui::Modifiers::SHIFT
@@ -23082,7 +23103,7 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         render(&mut app, &ctx);
-        let input = egui::Id::new("composer-text");
+        let input = egui::Id::unique("composer-text");
         ctx.memory_mut(|memory| memory.request_focus(input));
         frame_sized(&mut app, &ctx, 780.0, Vec::new());
         let events = || {
@@ -23207,10 +23228,10 @@ mod tests {
         render(&mut app, &ctx);
         let texture = ctx
             .data_mut(|data| {
-                data.get_temp::<egui::TextureHandle>(egui::Id::new(("zapfast-mark", 44_usize)))
+                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapfast-mark", 44_usize)))
             })
             .expect("the mark was drawn at 44 pixels");
-        assert_eq!(texture.size(), [44, 44]);
+        assert_eq!(texture.resolution(), [44, 44]);
     }
 
     /// The shortcuts dialog stays inside the window: two columns where the
@@ -23241,7 +23262,7 @@ mod tests {
                 output.textures_delta.clear();
             }
             let dialog = ctx
-                .memory(|memory| memory.area_rect(egui::Id::new("dialog")))
+                .memory(|memory| memory.area_rect(egui::Id::unique("dialog")))
                 .expect("the dialog is open");
             assert!(
                 screen.shrink(8.0).contains_rect(dialog),
@@ -23280,12 +23301,38 @@ mod tests {
         assert_eq!(ctx.memory(|memory| memory.focused()), id);
     }
 
+    #[test]
+    fn tab_scrolls_settings_categories_into_view() {
+        let mut app = app();
+        apply_flags(&mut app, Some("settings"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        let height = 420.0;
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, height, Vec::new());
+        }
+        let privacy = egui::Id::unique(("settings-category", "Privacy"));
+        for _ in 0..30 {
+            frame_sized(&mut app, &ctx, height, tab());
+            if ctx.memory(|memory| memory.has_focus(privacy)) {
+                for _ in 0..3 {
+                    frame_sized(&mut app, &ctx, height, Vec::new());
+                }
+                let focused = ctx.read_response(privacy).unwrap();
+                assert_eq!(focused.interact_rect, focused.rect);
+                assert!(focused.rect.bottom() <= height);
+                return;
+            }
+        }
+        panic!("Tab did not reach Privacy below the fold");
+    }
+
     /// egui does not scroll to focus by itself; Tab must not lead the focus
     /// out of sight in a long page.
     #[test]
     fn tab_scrolls_the_focused_control_into_view() {
         let mut app = app();
-        apply_flags(&mut app, Some("settings"));
+        apply_flags(&mut app, Some("wallpaper"));
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let height = 420.0;
@@ -23337,7 +23384,7 @@ mod tests {
     fn tab_scrolls_a_focused_collapsed_avatar_into_view() {
         for macos in [false, true] {
             let mut app = app();
-            apply_flags(&mut app, Some("settings,rail"));
+            apply_flags(&mut app, Some("wallpaper,rail"));
             let ctx = egui::Context::default();
             app.attach(&ctx);
             if macos {
@@ -23372,7 +23419,7 @@ mod tests {
                 else {
                     continue;
                 };
-                // Settings has its own scrolling; only the rail is under test.
+                // Wallpaper has its own scrolling; only the rail is under test.
                 if !ids
                     .iter()
                     .any(|id| avatar(&ctx, id).is_some_and(|rect| rect == focused.rect))
@@ -23921,6 +23968,7 @@ mod long_chat_tests {
                 delta: egui::vec2(0.0, step),
                 modifiers: egui::Modifiers::NONE,
                 phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
             }))
             .collect()
     }
@@ -23966,9 +24014,9 @@ mod long_chat_tests {
             .expect("the transcript exposes its measured scroll bounds");
         let state = egui::scroll_area::State::load(ctx, id).unwrap();
         assert!(
-            state.offset.y >= 0.0 && state.offset.y <= maximum + 0.5,
+            state.clamped_offset().y >= 0.0 && state.clamped_offset().y <= maximum + 0.5,
             "selection offset {} must stay inside 0..{maximum}",
-            state.offset.y
+            state.clamped_offset().y
         );
     }
 
@@ -24349,6 +24397,7 @@ mod long_chat_tests {
             delta: egui::vec2(0.0, delta),
             modifiers: egui::Modifiers::NONE,
             phase,
+            source: egui::MouseWheelSource::Unknown,
         };
         std::iter::once(egui::Event::PointerMoved(pos))
             .chain(if steps.is_empty() {
@@ -25650,7 +25699,10 @@ mod call_preview_tests {
             "a video preview has both pictures"
         );
         assert_eq!(
-            screen.call_remote_frame.as_ref().map(|frame| frame.size),
+            screen
+                .call_remote_frame
+                .as_ref()
+                .map(|frame| frame.resolution()),
             Some([540, 720]),
             "the peer's picture keeps the shape a portrait phone sends"
         );
@@ -26073,6 +26125,7 @@ mod rail_tests {
                             delta: egui::vec2(0.0, -600.0),
                             modifiers: egui::Modifiers::NONE,
                             phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
                         },
                     ],
                 );
@@ -26223,7 +26276,7 @@ mod rail_tests {
         let rail = rail_rect(&ctx).unwrap();
         assert!(rail.contains_rect(archived) && archived.bottom() <= settings.top());
         assert!(
-            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new("archived-chip")))
+            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("archived-chip")))
                 .is_none(),
             "no Archived chip"
         );

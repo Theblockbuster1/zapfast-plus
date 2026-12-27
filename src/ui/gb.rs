@@ -7,8 +7,8 @@ use egui::{
 use crate::app::App;
 use crate::emoji::EmojiStyle;
 use crate::gb::{
-    AutoReplyRule, CallBlockAction, ChatMediaVisibility, ChatPrivacyOverride, QuickReply,
-    StatusKind, TRANSLATE_LANGS, VideoSendMode,
+    AppIconStyle, AutoReplyRule, CallBlockAction, ChatMediaVisibility, ChatPrivacyOverride,
+    QuickReply, StatusKind, TRANSLATE_LANGS, VideoSendMode,
 };
 use crate::i18n::gettext;
 use crate::model::{Action, ChatKind, Dialog, Page};
@@ -79,9 +79,7 @@ fn gb_switch(
 fn privacy_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Privacy & discretion").into_owned(),
-    ));
+    let mut s = Section::new(translated(locale, "GB — Privacy & discretion"));
 
     // #4 Modo fantasma (master switch)
     s.row(
@@ -568,9 +566,7 @@ fn privacy_section(app: &App) -> Section {
 fn productivity_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Messaging & productivity").into_owned(),
-    ));
+    let mut s = Section::new(translated(locale, "GB — Messaging & productivity"));
 
     // #13 Mensagem rápida para número não salvo
     s.block(
@@ -1216,9 +1212,7 @@ fn productivity_section(app: &App) -> Section {
 fn media_status_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Media, audio & status").into_owned(),
-    ));
+    let mut s = Section::new(translated(locale, "GB — Media, audio & status"));
 
     // #21 Visualizador + download de status com um clique
     let status_count = app.gb.statuses.len();
@@ -1565,12 +1559,55 @@ fn media_status_section(app: &App) -> Section {
 }
 
 /// 26..30: Interface e organização.
+fn app_icon_preview(style: AppIconStyle, size: f32) -> egui::Image<'static> {
+    let uri = match style {
+        AppIconStyle::ZapFastPlus => "bytes://gb-app-icon/zapfast-plus",
+        AppIconStyle::WhatsAppDesktop => "bytes://gb-app-icon/whatsapp-desktop",
+        AppIconStyle::WhatsAppPlus => "bytes://gb-app-icon/whatsapp-plus",
+    };
+    egui::Image::from_bytes(uri, crate::util::app_icon_png(style))
+        .fit_to_exact_size(vec2(size, size))
+}
+
 fn interface_section(app: &App) -> Section {
     let locale = app.locale;
     let palette = app.palette;
-    let mut s = Section::new(Text::from(
-        gettext(locale, "GB — Interface & organization").into_owned(),
-    ));
+    let mut s = Section::new(translated(locale, "GB — Interface & organization"));
+
+    s.row(
+        gettext(locale, "App icon").into_owned(),
+        gettext(
+            locale,
+            "Choose the icon for the window, tray, and installed launcher. Flatpak manages its own launcher icon.",
+        )
+        .into_owned(),
+        |ui, app| {
+            let current = app.settings.gb.app_icon_style;
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(app_icon_preview(current, 44.0));
+                egui::ComboBox::from_id_salt("gb-app-icon")
+                    .selected_text(gettext(app.locale, current.label()))
+                    .width(175.0)
+                    .show_ui(ui, |ui| {
+                        for style in AppIconStyle::ALL {
+                            ui.horizontal(|ui| {
+                                let picture = ui.add(
+                                    app_icon_preview(style, 34.0).sense(Sense::click()),
+                                );
+                                let choice = ui.selectable_label(
+                                    current == style,
+                                    gettext(app.locale, style.label()),
+                                );
+                                if (picture.clicked() || choice.clicked()) && current != style {
+                                    app.actions.push(Action::GbSetAppIcon(style));
+                                    ui.close();
+                                }
+                            });
+                        }
+                    });
+            });
+        },
+    );
 
     // #26 Abas separadas no topo (Conversas, Não lidas, Grupos, Favoritos)
     s.row(
@@ -2433,7 +2470,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
     let mut step_next = false;
     let mut toggle_pause = false;
 
-    let reply_id = egui::Id::new("gb-status-reply-input");
+    let reply_id = egui::Id::unique("gb-status-reply-input");
     let reply_focused = ctx.memory(|m| m.has_focus(reply_id));
 
     if current_flat_idx.is_some() && !reply_focused {
@@ -2759,7 +2796,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                 });
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new("status-scroll-rect"), _output.inner_rect)
+                data.insert_temp(egui::Id::unique("status-scroll-rect"), _output.inner_rect)
             });
         }
     };
@@ -2865,7 +2902,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                         }
                         let hit = ui.interact(
                             seg_rect.expand2(vec2(0.0, 6.0)),
-                            ui.id().with(("status-seg", &entry.sender, seg)),
+                            ui.scope_id().with(("status-seg", &entry.sender, seg)),
                             Sense::click(),
                         );
                         if hit.clicked() {
@@ -3112,7 +3149,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                                 }
                                 if let Some(frame) = vstatus.as_ref().and_then(|s| s.frame.clone())
                                 {
-                                    let fsize = frame.size_vec2();
+                                    let fsize = frame.resolution_vec2();
                                     let scale = (media_rect.width() / fsize.x.max(1.0))
                                         .min(media_rect.height() / fsize.y.max(1.0));
                                     let fit =
@@ -3125,7 +3162,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                                     );
                                     let hit = ui.interact(
                                         fit,
-                                        ui.id().with(("status-video-hit", &entry.id)),
+                                        ui.scope_id().with(("status-video-hit", &entry.id)),
                                         Sense::click(),
                                     );
                                     if hit.clicked() {
@@ -3160,7 +3197,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                                     if ui
                                         .interact(
                                             mute_rect,
-                                            ui.id().with(("status-video-mute", &entry.id)),
+                                            ui.scope_id().with(("status-video-mute", &entry.id)),
                                             Sense::click(),
                                         )
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3175,7 +3212,7 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                                     let vresp = ui
                                         .interact(
                                             vrect,
-                                            ui.id().with(("status-video-vol", &entry.id)),
+                                            ui.scope_id().with(("status-video-vol", &entry.id)),
                                             Sense::click_and_drag(),
                                         )
                                         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3340,7 +3377,11 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                         );
                         theme::paint_icon(ui, Icon::ChevronLeft, left_btn, 22.0, Color32::WHITE);
                         if ui
-                            .interact(left_btn, ui.id().with("gb-status-prev"), Sense::click())
+                            .interact(
+                                left_btn,
+                                ui.scope_id().with("gb-status-prev"),
+                                Sense::click(),
+                            )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
                         {
@@ -3359,7 +3400,11 @@ pub fn show_statuses(app: &mut App, ui: &mut egui::Ui) {
                         );
                         theme::paint_icon(ui, Icon::ChevronRight, right_btn, 22.0, Color32::WHITE);
                         if ui
-                            .interact(right_btn, ui.id().with("gb-status-next"), Sense::click())
+                            .interact(
+                                right_btn,
+                                ui.scope_id().with("gb-status-next"),
+                                Sense::click(),
+                            )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
                         {
@@ -3669,7 +3714,7 @@ fn show_chat_privacy_dialog(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .map(|c| app.chat_title(c))
         .unwrap_or_else(|| app.display_name(chat));
 
-    let draft_id = egui::Id::new("gb-chat-privacy-draft");
+    let draft_id = egui::Id::unique("gb-chat-privacy-draft");
     let stored: Option<(String, ChatPrivacyOverride, ChatMediaVisibility)> =
         ui.data_mut(|d| d.get_temp(draft_id));
     let (mut draft, mut media_vis) = match stored {

@@ -5,6 +5,7 @@ pub mod account;
 pub mod animation;
 pub mod announcer;
 pub mod app;
+pub mod app_icon;
 pub mod app_lock;
 #[cfg(target_os = "linux")]
 pub mod appearance;
@@ -37,6 +38,7 @@ pub(crate) mod hyprland;
 pub mod i18n;
 pub mod image_cache;
 pub mod image_preview;
+pub mod keep_awake;
 pub mod lottie;
 #[cfg(target_os = "macos")]
 pub mod macos;

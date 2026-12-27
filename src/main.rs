@@ -340,6 +340,9 @@ fn run() -> eframe::Result<()> {
         icon: Some("zapfast".into()),
     });
     let settings = settings::Settings::load(&dirs.settings_file());
+    if !demo {
+        zapfast::app_icon::sync_launcher_async(settings.gb.app_icon_style, &dirs);
+    }
     // The drawn title bar (Windows and Linux): GNOME's button layout and
     // icons, read once, and the choice every window is made with.
     fastframe_titlebar::init();
@@ -348,9 +351,10 @@ fn run() -> eframe::Result<()> {
     #[cfg(not(feature = "demo"))]
     let custom_titlebar = settings.custom_titlebar;
     fastframe_titlebar::set_enabled(custom_titlebar);
-    // A Cargo build has no application bundle to supply its Dock icon.
+    // The running Dock icon follows the saved choice, including in a bundle.
     #[cfg(target_os = "macos")]
-    if let Err(error) = fastframe_dock::set_icon(include_bytes!("../packaging/macos/icon-1024.png"))
+    if let Err(error) =
+        zapfast::macos::set_app_icon(zapfast::util::app_icon_png(settings.gb.app_icon_style))
     {
         log::warn!("could not set the Dock icon: {error}");
     }
@@ -405,6 +409,7 @@ fn run() -> eframe::Result<()> {
         path,
         due: std::time::Instant::now() + std::time::Duration::from_millis(cli.demo_shot_delay),
         asked: false,
+        image: Default::default(),
     });
     #[cfg(feature = "demo")]
     let demo_hover = cli.demo_hover.as_deref().and_then(|value| {
@@ -430,7 +435,6 @@ fn run() -> eframe::Result<()> {
     );
     fastframe_shell::Shell::new(app, &waker)
         .start_hidden(start_hidden)
-        .idle(fastframe_tray::idle)
         .run(|lease| {
             let receipt = update_receipt.take();
             // The latest geometry lives in the app waiting in the shell, so
@@ -451,6 +455,7 @@ fn run() -> eframe::Result<()> {
             } else {
                 lease.peek(|app: &app::App| app.settings.window_geometry())
             };
+            let icon_style = lease.peek(|app: &app::App| app.settings.gb.app_icon_style);
             #[cfg(feature = "demo")]
             let shot = shot.clone();
             #[cfg(feature = "demo")]
@@ -469,7 +474,7 @@ fn run() -> eframe::Result<()> {
             });
             eframe::run_native(
                 "ZapFast",
-                native_options(demo_persistence.clone(), geometry, transparent),
+                native_options(demo_persistence.clone(), geometry, transparent, icon_style),
                 Box::new(move |cc| {
                     let mut app = lease.take(&cc.egui_ctx);
                     app.attach(&cc.egui_ctx);
@@ -610,6 +615,7 @@ fn native_options(
     demo_persistence: Option<std::path::PathBuf>,
     geometry: fastframe_shell::window::Geometry,
     transparent: bool,
+    icon_style: zapfast::gb::AppIconStyle,
 ) -> eframe::NativeOptions {
     let default_size = demo_size_arg().unwrap_or([1180.0, 780.0]);
     let demo = demo_persistence.is_some();
@@ -637,7 +643,7 @@ fn native_options(
         // into narrow Aero Snap and LG Screen Split zones (a 2560 px ultrawide
         // split four ways is about 640 px wide, which a 720 px minimum blocks).
         .with_min_inner_size([400.0, 300.0])
-        .with_icon(app_icon())
+        .with_icon(app_icon(icon_style))
         // macOS uses a full-size content view under the traffic lights.
         .with_fullsize_content_view(true)
         // Transparent where the Messages theme can show the desktop through
@@ -691,6 +697,7 @@ struct Shot {
     path: std::path::PathBuf,
     due: std::time::Instant,
     asked: bool,
+    image: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>,
 }
 
 #[cfg(feature = "demo")]
@@ -701,21 +708,25 @@ impl Shell {
         };
         ctx.request_repaint();
         if !shot.asked && std::time::Instant::now() >= shot.due {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            let taken = std::sync::Arc::clone(&shot.image);
+            ctx.request_screenshot(move |image| {
+                *taken
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(image);
+            });
             shot.asked = true;
         }
-        let image = ctx.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
+        let image = shot
+            .image
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
         let Some(image) = image else {
             return;
         };
-        let [width, height] = [image.size[0] as u32, image.size[1] as u32];
+        let [width, height] = image.resolution().map(|side| side as u32);
         let pixels: Vec<u8> = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|pixel| pixel.to_srgba_unmultiplied())
             .collect();
@@ -794,6 +805,8 @@ impl Shell {
         }
         app.background_frame(ctx);
         app.window_logic(ctx);
+        #[cfg(windows)]
+        zapfast::app_icon::set_window_icon(frame, app.settings.gb.app_icon_style);
         #[cfg(target_os = "windows")]
         zapfast::window_focus::restore(frame);
         #[cfg(target_os = "windows")]
@@ -872,9 +885,10 @@ impl Shell {
     }
 }
 
-fn app_icon() -> egui::IconData {
+fn app_icon(style: zapfast::gb::AppIconStyle) -> egui::IconData {
     #[cfg(target_os = "macos")]
     {
+        let _ = style;
         // Fastframe sets an unbundled process's Dock icon once. A viewport
         // icon would overwrite the packaged bundle's image on every reopen.
         egui::IconData::default()
@@ -883,7 +897,7 @@ fn app_icon() -> egui::IconData {
     {
         const SIZE: usize = 128;
         egui::IconData {
-            rgba: zapfast::util::app_icon_rgba(SIZE),
+            rgba: zapfast::util::app_icon_rgba_for(style, SIZE),
             width: SIZE as u32,
             height: SIZE as u32,
         }

@@ -736,6 +736,9 @@ pub struct ChatLink {
 /// list can be told apart from a cut one.
 pub const MEDIA_LIST_LIMIT: usize = 500;
 
+/// Matches listed at first and added by each request for older results.
+pub const CHAT_SEARCH_PAGE: usize = 80;
+
 /// What the info panel lists for one chat: its pictures and videos, its
 /// documents, and the web links in its text, each newest first.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2905,6 +2908,8 @@ pub enum Dialog {
     CreatePoll(ChatId),
     /// Picks the spot to send, from coordinates or a map link.
     SendLocation(ChatId),
+    /// Picks a contact to share with this chat.
+    SendContact(ChatId),
     PollResults {
         chat: ChatId,
         message: String,
@@ -3125,6 +3130,8 @@ pub enum Action {
     OpenStatus(String),
     /// Opens settings, or closes them when they are already showing.
     ToggleSettings,
+    /// Selects a category in the Settings rail.
+    SelectSettingsSection(String),
     /// Steps back to the previously visited page, chat, or dialog, as a
     /// browser's back button does.
     NavigateBack,
@@ -3207,6 +3214,8 @@ pub enum Action {
     CloseContactEdit,
     /// Replaces the query of the open chat's search.
     ChatSearch(String),
+    /// Lists one more page of older matches in the open chat.
+    MoreChatHits,
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
@@ -3223,6 +3232,14 @@ pub enum Action {
         longitude: f64,
         /// Quoted message, in this chat or, for a private reply, in its group.
         quoting: Option<ReplyTarget>,
+    },
+    PickContact(ChatId),
+    BackToContacts,
+    SendContact {
+        account: AccountId,
+        chat: ChatId,
+        contact: ChatId,
+        name: String,
     },
     ReplyInteractive {
         chat: ChatId,
@@ -3947,6 +3964,8 @@ pub enum Action {
     ClearPending,
     /// Saves settings and forwards GB privacy/media flags to every worker.
     GbSyncSettings,
+    /// Changes the running app's icon and saves the choice.
+    GbSetAppIcon(crate::gb::AppIconStyle),
     /// Toggles Ghost Mode (freeze last seen + hide typing/recording + block receipts).
     GbToggleGhostMode,
     /// Toggles Privacy Blur Mode (obscure chat list & previews until hovered).

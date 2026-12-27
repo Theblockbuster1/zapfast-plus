@@ -66,7 +66,7 @@ fn unlock_body(app: &mut App, ui: &mut egui::Ui, method: LockMethod) {
                 theme::regular(13.5),
                 palette.secondary,
             );
-            let id = egui::Id::new(PASSWORD_ID);
+            let id = egui::Id::unique(PASSWORD_ID);
             // TextEdit surrenders focus on Enter; take the key before drawing it.
             submit |= ui.memory(|memory| memory.has_focus(id))
                 && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
@@ -93,7 +93,7 @@ fn unlock_body(app: &mut App, ui: &mut egui::Ui, method: LockMethod) {
                 ui,
                 &palette,
                 locale,
-                egui::Id::new(PIN_ID),
+                egui::Id::unique(PIN_ID),
                 &mut app.app_lock.entry,
                 !checking,
                 app.app_lock.wrong,
@@ -111,7 +111,7 @@ fn unlock_body(app: &mut App, ui: &mut egui::Ui, method: LockMethod) {
                 ui,
                 &palette,
                 locale,
-                egui::Id::new(PATTERN_ID),
+                egui::Id::unique(PATTERN_ID),
                 &mut app.app_lock.pattern_nodes,
                 !checking,
                 app.app_lock.wrong,

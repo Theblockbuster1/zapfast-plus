@@ -194,7 +194,7 @@ impl egui::load::ImageLoader for BoundedImageLoader {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .map(|entry| match entry {
-                Poll::Ready(Ok(image)) => image.pixels.len() * std::mem::size_of::<egui::Color32>(),
+                Poll::Ready(Ok(image)) => std::mem::size_of_val(image.pixels()),
                 Poll::Ready(Err(err)) => err.len(),
                 Poll::Pending => 0,
             })
@@ -236,7 +236,7 @@ struct Registry(Arc<Mutex<HashMap<String, Entry>>>);
 
 fn registry(ctx: &egui::Context) -> Registry {
     ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<Registry>(egui::Id::new("image-cache"))
+        data.get_temp_mut_or_default::<Registry>(egui::Id::unique("image-cache"))
             .clone()
     })
 }
@@ -498,6 +498,6 @@ mod tests {
 
         let decoded = decode_bounded_image_bytes(&encoded, 1024).expect("decode bounded");
         assert!(decoded.width() <= 1024 && decoded.height() <= 1024);
-        assert_eq!(decoded.size, [1024, 512]);
+        assert_eq!(decoded.resolution(), [1024, 512]);
     }
 }

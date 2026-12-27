@@ -57,7 +57,7 @@ pub fn show_method_selector(
                 theme::reveal_focus(&response);
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         ui.is_enabled(),
                         active,
                         label.as_ref(),
@@ -125,7 +125,7 @@ pub fn show_pin_pad(
             let count_label = format!("{} / {}", digits.len(), MAX_PIN_DIGITS);
             dots_response.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::TextEdit,
+                    egui::Role::TextInput,
                     enabled && ui.is_enabled(),
                     format!("{}: {count_label}", gettext(locale, "PIN")),
                 )
@@ -388,11 +388,7 @@ fn pin_key_button(
         PinKey::Backspace => gettext(locale, "Backspace").into_owned(),
     };
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            enabled && ui.is_enabled(),
-            &accessible,
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled && ui.is_enabled(), &accessible)
     });
 
     if ui.is_rect_visible(rect) {
@@ -573,7 +569,7 @@ pub fn show_pattern_grid_localized(
             }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
+                    egui::Role::Button,
                     enabled && ui.is_enabled(),
                     format!(
                         "{} ({}/{}+)",
@@ -986,7 +982,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let palette = Palette::dark();
-        let id = Id::new("test-pin-pad");
+        let id = Id::unique("test-pin-pad");
         let mut digits = String::new();
 
         // Type "123" + Enter (too short: must not submit).
@@ -1073,7 +1069,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let palette = Palette::dark();
-        let id = Id::new("test-pattern-grid");
+        let id = Id::unique("test-pattern-grid");
         let mut nodes = Vec::new();
         let mut outcome = PatternOutcome::default();
 

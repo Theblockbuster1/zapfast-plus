@@ -750,7 +750,7 @@ fn deliver(
                 response = responses.recv() => match response {
                     Some(Event::Shown) if may_wait => {},
                     Some(Event::Shown) => return,
-                    Some(Event::Activated) => {
+                    Some(Event::Activated { .. }) => {
                         opened.lock().unwrap_or_else(|p| p.into_inner()).push(target);
                         wake();
                         return;

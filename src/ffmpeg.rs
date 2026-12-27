@@ -167,6 +167,7 @@ fn provision_managed_ffmpeg() -> Result<PathBuf, String> {
         .ok_or_else(|| "Invalid managed FFmpeg directory".to_owned())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not create FFmpeg dir: {e}"))?;
 
+    crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder()
         .user_agent(format!("ZapFastPlus/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
