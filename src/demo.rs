@@ -2767,6 +2767,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // unanswered, missed and declined, voice and video, ours and
             // members' (whose names head their bubbles).
             "call-bubbles" => call_bubbles_sample(app),
+            "group-usernames" => group_usernames_sample(app),
             // The Calls tab: with no chat open, its start pane; with the
             // chat that was open, that chat beside the history; with a row
             // picked, that row's chat at the call.
@@ -4322,6 +4323,42 @@ fn call_entries(now: i64) -> Vec<Message> {
         entry.status = Delivery::None;
     }
     entries
+}
+
+/// Rust Berlin with a member who has only a username.
+fn group_usernames_sample(app: &mut App) {
+    const MEMBER: &str = "100000000000042@lid";
+    let group = SAMPLES[1].id;
+    app.locale = crate::i18n::Locale::English;
+    app.typing.clear();
+    if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == group) {
+        chat.participants.push(MEMBER.to_owned());
+        chat.group_settings.get_or_insert_default().member_usernames =
+            Some([(MEMBER.to_owned(), "river.example".to_owned())].into());
+    }
+    app.index_usernames();
+    if let Some(conversation) = app.conversations.get_mut(group) {
+        let mut row = message(
+            group,
+            "group-usernames",
+            false,
+            crate::util::now() - 60,
+            Content::text("@100000000000042 could you bring the projector tonight?"),
+        );
+        row.sender = "491702222222@s.whatsapp.net".to_owned();
+        row.mentions = vec![MentionRef {
+            user: "100000000000042".to_owned(),
+            id: MEMBER.to_owned(),
+        }];
+        conversation.messages.push(row);
+    }
+    app.open_chat = Some(group.to_owned());
+    info_sample(app, group, InfoView::Overview);
+    app.composer = "@".to_owned();
+    app.mention_start = Some(0);
+    app.mention_selected = 0;
+    app.focus_composer = true;
+    app.scroll_to_bottom = true;
 }
 
 /// Opens Rust Berlin with a run of call entries at its end, one of each
@@ -9900,6 +9937,7 @@ mod tests {
             "call-video-incoming",
             "call-video-off",
             "pinned",
+            "group-usernames",
         ] {
             let mut app = self::app();
             apply_flags(&mut app, Some(page));

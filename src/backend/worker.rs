@@ -5312,8 +5312,13 @@ impl Worker {
                     // edit a group's info; a group we left has nothing to ask.
                     && (chat.info_locked.is_some() || chat.left)
                     && (chat.group_description.is_some() || chat.left)
-                    // Nor its permissions and admins, before group management.
-                    && (chat.group_settings.is_some() || chat.left)
+                    // Nor its permissions and admins, before group management,
+                    // nor its members' usernames, before those were kept.
+                    && (chat
+                        .group_settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.member_usernames.is_some())
+                        || chat.left)
                     // Nor its parent community hierarchy on archives created before community tracking.
                     && (chat.left
                         || chat.is_community
@@ -5430,6 +5435,16 @@ impl Worker {
                     let (participants, admin) =
                         new_group::group_members(&metadata.participants, &me, &lids);
                     let settings = group_admin::settings_of(&metadata, &lids);
+                    let hidden = participants
+                        .iter()
+                        .filter(|id| crate::model::phone_of(id).is_none())
+                        .count();
+                    if hidden > 0 {
+                        let named = settings.member_usernames.as_ref().map_or(0, BTreeMap::len);
+                        log::info!(
+                            "group metadata: {named} of {hidden} members without a number have a username"
+                        );
+                    }
                     let numbers = new_group::known_numbers(&metadata.participants);
                     if !numbers.is_empty() {
                         let _ = commands.send(Command::LearnNumbers(numbers));
@@ -25254,7 +25269,10 @@ mod receipt_tests {
                 info_locked: true,
                 admin: true,
                 subject_generation: 0,
-                settings: Default::default(),
+                settings: crate::model::GroupSettings {
+                    member_usernames: Some(Default::default()),
+                    ..Default::default()
+                },
                 settings_generation: 0,
             })
             .await;
@@ -25264,6 +25282,13 @@ mod receipt_tests {
         assert!(row.can_edit_info());
         worker.request_group_info(chat, false);
         assert!(worker.group_info_queue.is_empty(), "nothing left to ask");
+
+        worker
+            .archive
+            .set_group_settings(chat, &Default::default())
+            .unwrap();
+        worker.request_group_info(chat, false);
+        assert_eq!(worker.group_info_queue.pop_front().as_deref(), Some(chat));
     }
 
     /// WhatsApp's lock and unlock notices change who may edit at once.
@@ -25421,7 +25446,10 @@ mod receipt_tests {
                     info_locked: false,
                     admin: false,
                     subject_generation: 0,
-                    settings: Default::default(),
+                    settings: crate::model::GroupSettings {
+                        member_usernames: Some(Default::default()),
+                        ..Default::default()
+                    },
                     settings_generation: 0,
                 })
                 .await;

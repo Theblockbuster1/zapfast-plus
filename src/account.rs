@@ -36,6 +36,8 @@ pub struct Account {
     pub link_previews_disabled: bool,
     pub chats: Vec<Chat>,
     pub contacts: HashMap<String, Contact>,
+    /// `@username` by chat id, for members without a number.
+    pub(crate) usernames: HashMap<String, String>,
     pub conversations: HashMap<ChatId, Conversation>,
     pub open_chat: Option<ChatId>,
     /// The background-history state last sent to this account's worker: the
@@ -172,6 +174,16 @@ pub struct Account {
 }
 
 impl Account {
+    pub(crate) fn index_usernames(&mut self) {
+        self.usernames = self
+            .chats
+            .iter()
+            .filter_map(|chat| chat.group_settings.as_ref()?.member_usernames.as_ref())
+            .flatten()
+            .map(|(id, name)| (id.clone(), format!("@{name}")))
+            .collect();
+    }
+
     /// Creates isolated chat, draft and backend state for one linked account.
     pub fn new(
         id: AccountId,
@@ -205,6 +217,7 @@ impl Account {
             link_previews_disabled: false,
             chats: Vec::new(),
             contacts: HashMap::new(),
+            usernames: HashMap::new(),
             conversations: HashMap::new(),
             open_chat,
             prefetch_sent: None,

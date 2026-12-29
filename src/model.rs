@@ -3,6 +3,7 @@
 //! The backend translates protocol types into these models, keeping protobufs
 //! out of views and giving the archive a stable shape.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -379,6 +380,9 @@ pub struct GroupSettings {
     pub admins: Vec<String>,
     /// The creator (WhatsApp's super admin), under canonical chat ids.
     pub super_admins: Vec<String>,
+    /// Usernames of members without a number. `None` until fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_usernames: Option<BTreeMap<ChatId, String>>,
 }
 
 /// A pending group membership approval request returned by WhatsApp.

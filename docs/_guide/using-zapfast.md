@@ -721,6 +721,9 @@ the clipboard is only available while the window is open.
 Someone without a saved contact or profile name shows as their phone number. In
 a group that hides numbers, WhatsApp sends only a masked one such as
 `+233∙∙∙∙∙∙42`, and ZapFast shows that until WhatsApp reveals the whole number.
+A group member who shows no number but has a WhatsApp username goes by that
+username, such as `@river.example`, when WhatsApp sends it with the group's
+details.
 
 To find a contact in **New chat**, type part of their name or number. Each
 word you type matches the start of a word in the name, in order: `will shak`

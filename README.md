@@ -158,7 +158,7 @@ cargo run --features demo -- --demo
 - **[JF-C0des](https://github.com/JF-C0des)**: [PR #5](https://github.com/lucasapolinarioo/zapfast-plus/pull/5)
 - **[matheus-mr](https://github.com/matheus-mr)**: [PR #23](https://github.com/lucasapolinarioo/zapfast-plus/pull/23)
 - **[ireallywantthatname](https://github.com/ireallywantthatname)**: [PR #36](https://github.com/lucasapolinarioo/zapfast-plus/pull/36)
-- **[SirCrownguard](https://github.com/SirCrownguard)**: [PR #40](https://github.com/lucasapolinarioo/zapfast-plus/pull/40), [PR #41](https://github.com/lucasapolinarioo/zapfast-plus/pull/41)
+- **[SirCrownguard](https://github.com/SirCrownguard)**: [PR #40](https://github.com/lucasapolinarioo/zapfast-plus/pull/40), [PR #41](https://github.com/lucasapolinarioo/zapfast-plus/pull/41), [PR #43](https://github.com/lucasapolinarioo/zapfast-plus/pull/43)
 <!-- FORK-CONTRIBUTORS:END -->
 - **[Carmine Paolino](https://paolino.me)** and all upstream [crmne/zapfast](https://github.com/crmne/zapfast) contributors
 

@@ -1078,6 +1078,14 @@ pub(crate) struct AttachmentDraft {
     quoting: Option<crate::model::ReplyTarget>,
 }
 
+fn member_usernames(chat: &Chat) -> Option<&std::collections::BTreeMap<String, String>> {
+    chat.group_settings
+        .as_ref()?
+        .member_usernames
+        .as_ref()
+        .filter(|names| !names.is_empty())
+}
+
 /// Localizes known number-lookup failures while preserving unknown failure details.
 fn contact_failure_message(locale: crate::i18n::Locale, error: &str) -> String {
     match error {
@@ -3041,6 +3049,7 @@ impl App {
     fn forget_chat(&mut self, id: &str) {
         self.leave_chat(id);
         self.chats.retain(|chat| chat.id != id);
+        self.index_usernames();
         self.conversations.remove(id);
         // The recorded places belong to the account on screen, and chat ids
         // repeat across accounts.
@@ -3357,7 +3366,12 @@ impl App {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "You".to_owned());
         }
-        self.person_name(id, None)
+        let name = self.person_name(id, None);
+        // The mention adds its own `@`.
+        match name.strip_prefix('@') {
+            Some(username) => username.to_owned(),
+            None => name,
+        }
     }
 
     /// Resolves the chat-list title.
@@ -3470,13 +3484,19 @@ impl App {
         };
         if let Some(chat) = chat.or_else(|| self.chat(id))
             && !chat.name.is_empty()
+            // StartChat can save "Unknown" as a name.
+            && chat.name != "Unknown"
             && !chat.name.chars().all(number)
         {
             return chat.name.clone();
         }
         match phone {
             Some(digits) => crate::util::phone(digits),
-            None => "Unknown".to_owned(),
+            None => self
+                .usernames
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "Unknown".to_owned()),
         }
     }
 
@@ -3565,7 +3585,7 @@ impl App {
                 named.push((id.clone(), name));
             }
         }
-        named.sort_by_key(|(_, name)| name.trim_start_matches('~').to_lowercase());
+        named.sort_by_key(|(_, name)| name.trim_start_matches(['~', '@']).to_lowercase());
         numbers.sort_by(|a, b| a.1.cmp(&b.1));
         named.extend(numbers);
         if let Some(me) = me
@@ -3636,7 +3656,12 @@ impl App {
                 names.push(self.short_name(id, name.trim_start_matches('~')).to_owned());
             }
         }
-        names.sort_by_key(|name| name.to_lowercase());
+        names.sort_by_key(|name| {
+            (
+                name.trim_start_matches('@').to_lowercase(),
+                name.starts_with('@'),
+            )
+        });
         let mut counted = Vec::new();
         let mut iter = names.into_iter().peekable();
         while let Some(name) = iter.next() {
@@ -4293,6 +4318,7 @@ impl App {
                     }
                 }
                 self.chats = chats;
+                self.index_usernames();
                 if live {
                     self.info_members = None;
                     self.drop_locked_panel();
@@ -6229,6 +6255,7 @@ impl App {
                 self.chats.clear();
                 self.conversations.clear();
                 self.contacts.clear();
+                self.usernames.clear();
                 self.avatars.clear();
                 self.starred.clear();
                 self.show_starred = false;
@@ -6335,12 +6362,16 @@ impl App {
         }
         let newly_locked = chat.locked && self.chat(&chat.id).is_none_or(|known| !known.locked);
         let locked_id = chat.id.clone();
+        let renamed = self.chat(&chat.id).and_then(member_usernames) != member_usernames(&chat);
         match self.chats.iter_mut().find(|known| known.id == chat.id) {
             Some(existing) => *existing = chat,
             None => self.chats.push(chat),
         }
         self.chats
             .sort_by_key(|chat| std::cmp::Reverse(chat.last_activity));
+        if renamed {
+            self.index_usernames();
+        }
         // The starred query hides locked chats. Drop the row now, before the
         // reload comes back, so the open panel does not keep painting it.
         if newly_locked {
@@ -11483,6 +11514,7 @@ impl App {
                     && self.composer.is_char_boundary(end)
                     && mention_at
                 {
+                    let name = name.trim_start_matches('@').to_owned();
                     let mention = if everyone {
                         format!("@{}", crate::mentions::ALL_USER)
                     } else {
@@ -15720,7 +15752,8 @@ impl App {
             {
                 continue;
             }
-            out.push_str(&csv_escape(&name));
+            // Spreadsheets read a leading `@` as a formula.
+            out.push_str(&csv_escape(name.strip_prefix('@').unwrap_or(&name)));
             out.push(',');
             out.push_str(&csv_escape(member));
             out.push(',');
@@ -31016,6 +31049,95 @@ mod name_tests {
         let hidden = "167650256810092@lid";
         app.chats.push(Chat::new(hidden.into(), masked.into()));
         assert_eq!(app.display_name(hidden), masked);
+    }
+
+    fn hidden_member_group(username: Option<&str>) -> Chat {
+        let mut chat = Chat::new("fixture@g.us".into(), "Group".into());
+        chat.participants = vec![
+            "1@s.whatsapp.net".into(),
+            "2@s.whatsapp.net".into(),
+            "4242@lid".into(),
+        ];
+        chat.group_settings = Some(crate::model::GroupSettings {
+            member_usernames: Some(
+                username
+                    .map(|name| ("4242@lid".to_owned(), name.to_owned()))
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        });
+        chat
+    }
+
+    #[test]
+    fn a_member_without_a_number_goes_by_their_username() {
+        let mut app = app();
+        let id = "4242@lid";
+        app.apply_backend_event(Event::Chats(vec![hidden_member_group(None)]), true);
+        assert_eq!(app.display_name(id), "Unknown");
+
+        let chat = hidden_member_group(Some("river.example"));
+        app.apply_backend_event(Event::ChatUpdated(Box::new(chat.clone())), true);
+        assert_eq!(app.display_name(id), "@river.example");
+        assert_eq!(app.mention_name(id), "river.example");
+        let members: Vec<_> = app
+            .participant_list(&chat)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(members, ["Ada Lovelace", "~Bob", "@river.example"]);
+        assert_eq!(app.participant_names(&chat), "Ada, Bob, @river.example");
+        assert_eq!(app.mention_candidates(&chat, "riv")[0].0, id);
+        let csv = app.build_group_members_csv(&chat, "all");
+        assert!(csv.contains("\nriver.example,4242@lid,"), "{csv}");
+
+        app.apply_backend_event(
+            Event::ChatUpdated(Box::new(Chat::new(id.into(), "Unknown".into()))),
+            true,
+        );
+        assert_eq!(app.display_name(id), "@river.example");
+
+        app.contacts.insert(
+            id.into(),
+            Contact {
+                id: id.into(),
+                full_name: None,
+                first_name: None,
+                push_name: Some("Rio".into()),
+            },
+        );
+        assert_eq!(app.display_name(id), "~Rio");
+        app.contacts.remove(id);
+
+        app.apply_backend_event(
+            Event::ChatUpdated(Box::new(hidden_member_group(None))),
+            true,
+        );
+        assert_eq!(app.display_name(id), "Unknown");
+    }
+
+    #[test]
+    fn mentioning_a_username_sends_the_privacy_id() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let group = hidden_member_group(Some("river.example"));
+        app.apply_backend_event(Event::Chats(vec![group]), true);
+        app.open_chat("fixture@g.us".into());
+        app.composer = "@riv".into();
+        app.apply(
+            Action::InsertMention {
+                id: "4242@lid".into(),
+                name: "@river.example".into(),
+                start: 0,
+                end: app.composer.len(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "@river.example ");
+        let (text, mentions) = app.encode_composer_mentions("fixture@g.us", app.composer.clone());
+        assert_eq!(text, "@4242 ");
+        assert_eq!(mentions, ["4242@lid"]);
     }
 
     #[test]
